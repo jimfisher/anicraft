@@ -22,8 +22,14 @@ those files, and asked to open them (#289).
    editions are read by `contents`, which checks each record whole before believing it.
 3. **Only versions that were seen are read.** The six `Contents` versions below; any other is
    refused, by its number, so a report about it says which one it was.
-4. **Flash 4 and 5's action lists are counted, not rewritten.** Their Normal Mode stored a list of
-   typed steps, not text. Turning it into a script would be our words, not the author's.
+4. **Flash 4 and 5's action lists become scripts that say so.** Their Normal Mode stored a list of
+   typed steps, not text. The names, labels, conditions and expressions in it are the author's and
+   are copied as they stand; the words around them are ours, so the script's first line says it was
+   rebuilt. Leaving the lists out, as this ADR first decided, lost the author's work, against ADR
+   0013's "scripts are content and are never lost". A step or value no studied file has is named in
+   a comment and counted, never guessed. What each step means was checked against the SWFs published
+   from the same files, but for `ifFrameLoaded` with a label, `else if` and a comment, which their
+   own text explains. Of Flash 4's blocks only a single `play` or `stop` is read.
 5. **8-bit text is read as Windows-1252.** Nothing in the file names its code page.
 
 | `Contents` | Base | Product (inferred) |
@@ -53,6 +59,7 @@ from them; the code depends only on the bytes. The record layouts are in the mod
 ## Consequences
 
 - Every timeline of the files it was checked on decodes.
-- **Still open:** the action lists; 8-bit sounds; MX's button and movie clip settings, Flash 4's
+- **Still open:** scripts on buttons and movie clips, which are left out and counted; 8-bit sounds;
+  MX's button and movie clip settings, Flash 4's
   texts, and CS3's shapes and texts of its own (not in any file seen: skipped and reported if they
   differ from the nearest version's); bitmap fills and filters, as in ADR 0120.

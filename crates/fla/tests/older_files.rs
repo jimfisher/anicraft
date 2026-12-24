@@ -1,6 +1,6 @@
 //! Real files of any Flash version, from a folder on this computer: `ANICRAFT_FLA_OLDER` names
 //! it (nothing in it is ever committed; without it this test passes and does nothing). Every
-//! timeline of every file must decode whole. Prints what each file kept and left out.
+//! timeline of every file must decode whole, and no keyframe may lose its actions. Prints what each file kept and left out.
 //!
 //!   ANICRAFT_FLA_OLDER=<folder> cargo test -p anicraft-fla --test older_files -- --nocapture
 
@@ -20,7 +20,7 @@ fn every_timeline_of_the_local_files_decodes() {
         match anicraft_fla::import(&data) {
             Ok((doc, report)) => {
                 println!("{name}: {}x{} {} fps, {} scenes\n  kept {:?}\n  left out {:?} {:?}", doc.stage.width, doc.stage.height, doc.stage.fps, doc.scenes.len(), report.kept, report.skipped, report.names);
-                if report.skipped.keys().any(|k| k.contains("didn't decode") || k.contains("not found") || k.contains("stream")) {
+                if report.skipped.keys().any(|k| k.contains("didn't decode") || k.contains("frame actions") || k.contains("not found") || k.contains("stream")) {
                     failed.push(name);
                 }
             }

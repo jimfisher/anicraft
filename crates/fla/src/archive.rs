@@ -73,6 +73,7 @@
 //! ```
 
 mod older;
+mod steps;
 
 use crate::layout::{Layout, Record, INSTANCE_FLASH8, INSTANCE_MX};
 use crate::shape::{self, ShapeRecord};
@@ -174,8 +175,12 @@ pub struct FrameRec {
     pub hints: Vec<HintRec>,
     /// The frame script, as written (empty: none).
     pub script: String,
-    /// Actions stored as a list in place of a script (Flash 4 and 5), left out.
-    pub actions: usize,
+    /// The script was rebuilt from a list of actions (Flash 4 and 5).
+    pub rebuilt: bool,
+    /// Listed actions the rebuilt script can only name.
+    pub unknown_steps: usize,
+    /// The keyframe's actions didn't decode, and are left out.
+    pub actions_lost: bool,
     /// The keyframe's objects, bottom first, as nodes.
     pub elements: Vec<usize>,
 }
@@ -219,8 +224,6 @@ pub struct InstanceRec {
     pub filters: u8,
     /// A button's handler or a movie clip's clip-event script, as written (empty: none).
     pub script: String,
-    /// Actions stored as a list in place of a script (Flash 5), left out.
-    pub actions: usize,
     /// A button's track-as-menu byte (a hypothesis: 0 throughout the corpus).
     pub track_as_menu: bool,
     /// The record's tail (a movie clip's component settings, filters) was skipped.
@@ -930,14 +933,18 @@ impl<'a> Parser<'a> {
             Ok(a) => a,
             Err(Bad) if recover && version <= TAIL_MX => {
                 self.restore(before_actions);
+                let script = if version == TAIL_FLASH4 { self.flash4_action() } else { None };
                 self.resync(Some(Record::Layer))?;
-                f.actions = 1;
+                f.rebuilt = script.is_some();
+                f.actions_lost = script.is_none();
+                f.script = script.unwrap_or_default();
                 return Ok(f);
             }
             Err(Bad) => return Err(Bad),
         };
         f.script = actions.script;
-        f.actions = actions.listed;
+        f.rebuilt = actions.rebuilt;
+        f.unknown_steps = actions.unknown;
         if version == TAIL_FLASH4 {
             self.skip(9)?;
             return Ok(f);
@@ -1085,7 +1092,6 @@ impl<'a> Parser<'a> {
             blend: 1,
             filters: 0,
             script: String::new(),
-            actions: 0,
             track_as_menu: false,
             extras_skipped: false,
         };
@@ -1127,7 +1133,6 @@ impl<'a> Parser<'a> {
     /// Settings in a layout not seen: skipped whole, what they had put on `rec` too.
     fn forget_extras(&mut self, rec: &mut InstanceRec, name: String, parent: Option<Record>) -> R<()> {
         rec.script.clear();
-        rec.actions = 0;
         rec.track_as_menu = false;
         rec.name = name;
         self.resync(parent)?;
@@ -1164,7 +1169,6 @@ impl<'a> Parser<'a> {
             }
             let actions = self.actions()?;
             rec.script = actions.script;
-            rec.actions = actions.listed;
             if rec.class == InstanceClass::Button {
                 rec.track_as_menu = self.u8()? != 0;
             }

@@ -10,9 +10,10 @@
 //! ```
 //!
 //! Flash 5's Normal Mode kept a list of actions instead of a script. Each is a u32 type and
-//! that type's own values. They are stepped over and counted, not turned into a script: the
-//! text Flash showed for them isn't in the file.
+//! that type's own values. The text Flash showed for them isn't in the file, so [`super::steps`]
+//! writes it out again from the values.
 
+use super::steps::{self, Arg};
 use super::{Bad, InstanceRec, InstanceClass, LayerRec, Parser, R};
 use crate::layout::{INSTANCE_FLASH5, INSTANCE_MX, LAYER_FLASH5};
 
@@ -24,12 +25,21 @@ const ACTIONS_CS3: u32 = 5;
 const SPRITE_EXTRAS_FLASH5: u8 = 0x03;
 const BUTTON_EXTRAS_FLASH5: u8 = 0x05;
 
+/// A Flash 4 keyframe's block of one action, around its type: the count and a kind byte before
+/// it, and the start of the settings after it.
+const FLASH4_ONE: [u8; 5] = [1, 0, 0, 0, 9];
+const FLASH4_SETTINGS: [u8; 7] = [1, 0, 0x80, 0xC1, 0, 0, 0];
+/// The Flash 4 actions seen: play and stop. They have no settings of their own.
+const FLASH4_PLAIN: [u32; 2] = [0x01, 0x02];
+
 /// What an action block holds.
 #[derive(Default)]
 pub(super) struct Actions {
     pub(super) script: String,
-    /// Actions stored as a list, left out.
-    pub(super) listed: usize,
+    /// The script was rebuilt from a list of actions.
+    pub(super) rebuilt: bool,
+    /// Listed actions the rebuilt script can only name.
+    pub(super) unknown: usize,
 }
 
 /// One value of a listed action.
@@ -68,20 +78,44 @@ impl Parser<'_> {
         if n > MAX_ACTIONS {
             return Err(Bad);
         }
+        let mut listed = Vec::new();
         for _ in 0..n {
             let action = self.u32()?;
-            for value in values(action).ok_or(Bad)? {
-                match value {
-                    Value::Word => self.skip(4)?,
-                    Value::Text => self.string().map(|_| ())?,
-                }
-            }
+            let args = values(action)
+                .ok_or(Bad)?
+                .iter()
+                .map(|value| match value {
+                    Value::Word => self.u32().map(Arg::Word),
+                    Value::Text => self.string().map(Arg::Text),
+                })
+                .collect::<R<Vec<_>>>()?;
+            listed.push((action, args));
         }
         if version >= ACTIONS_CS3 {
             self.skip(4)?;
         }
-        let script = if kind == 1 { self.string()? } else { String::new() };
-        Ok(Actions { script, listed: n as usize })
+        if kind == 1 {
+            return Ok(Actions { script: self.string()?, ..Actions::default() });
+        }
+        if listed.is_empty() {
+            return Ok(Actions::default());
+        }
+        let (script, unknown) = steps::script(&listed);
+        Ok(Actions { script, rebuilt: true, unknown })
+    }
+
+    /// The script of a Flash 4 keyframe that only plays or stops. The rest of its block isn't
+    /// decoded, so the caller finds the next record itself; any other block gives `None`.
+    pub(super) fn flash4_action(&mut self) -> Option<String> {
+        let before = self.snap();
+        let read = (|| -> R<u32> {
+            let head = self.take(FLASH4_ONE.len())? == FLASH4_ONE;
+            let action = self.u32()?;
+            let known = head && FLASH4_PLAIN.contains(&action) && self.take(FLASH4_SETTINGS.len())? == FLASH4_SETTINGS;
+            if known { Ok(action) } else { Err(Bad) }
+        })();
+        self.restore(before);
+        read.ok().map(|action| steps::script(&[(action, Vec::new())]).0)
     }
 
     /// A layer's type and the layer it sits under, for the layer kind `version`. Flash 4 and 5
@@ -124,7 +158,6 @@ impl Parser<'_> {
         }
         let actions = self.actions()?;
         rec.script = actions.script;
-        rec.actions = actions.listed;
         if rec.class == InstanceClass::Button {
             rec.track_as_menu = self.u8()? != 0;
             return Ok(());
