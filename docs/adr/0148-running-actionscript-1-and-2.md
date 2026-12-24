@@ -1,15 +1,15 @@
 # ADR 0148: Running ActionScript 1.0 and 2.0 from source
 
 * Status: accepted (2026-12-23). Stages 1 and 2 are built, and stage 3 for buttons.
-* Relates to: ADR 0013 (ActionScript compatibility), ADR 0052 (small logic), ADR 0120 (binary
-  `.fla` files), backlog P-031, #293. ADR 0143 (the script language is the document's, not merged yet)
+* Relates to: ADR 0013 (ActionScript compatibility), ADR 0052 (small logic), ADR 0120 and
+  ADR 0147 (binary `.fla` files), backlog P-031, #293. ADR 0143 (the script language is the document's, not merged yet)
   decides where the language is stored; this ADR works with or without it.
 
 ## Context
 
 Documents from before Flash CS3 usually carry ActionScript 1.0 or 2.0, and later ones may. AniCraft
-opens binary `.fla` files in Flash 8's format; those of Flash MX 2004 and earlier are refused (#289).
-In the files that open, frame scripts were kept but, before this ADR, none in ActionScript 1.0 or 2.0 ran:
+opens binary `.fla` files from Flash 4 on (ADR 0147).
+In them, frame scripts were kept but, before this ADR, none in ActionScript 1.0 or 2.0 ran:
 `SourceScript::compiled` refused `ActionScript1or2` whole. A movie with a `stop()` played straight
 past it. #293 asks for these scripts to run.
 
@@ -63,7 +63,7 @@ variables, `if`, clip properties and `Math.random`, and some ask the loader how 
   (`SourceScript::player`), and `as3::ir::Rules` holds what changed with version 7. Up to 6,
   `undefined` is 0 in sums and nothing in text, text is true when it is a number other than 0, and
   upper and lower case are one. The importer reads the version from the `Version` publish setting
-  of a binary `.fla`. When the version isn't known (XFL, a script typed here) the rules are those of
+  of a binary `.fla`; a Flash 4 to MX file without one can't be for a newer player than 5 or 6. When the version isn't known (XFL, a script typed here) the rules are those of
   7, and names that differ only in case don't run. Instance names are always matched as written.
 * **Other clips' variables** (`_root.score`, `hero.speed`) are read and set. One that no frame script
   of the movie sets is most likely set by a script that was left out, so reading it is a problem, not
@@ -85,6 +85,8 @@ variables, `if`, clip properties and `Math.random`, and some ask the loader how 
   read any variable something in the movie sets, because a symbol holding the button can be on
   several timelines. A release over the button counts only if it was pressed there.
   For the same reason one that asks `ifFrameLoaded` is refused.
+* **Rebuilt scripts** (ADR 0147) run like any other. A step the importer didn't know is a comment in
+  them, so a script with one is refused: it would otherwise run with that step missing.
 * Differences left: the player keeps `_alpha` in 0 to 100; a property set to no number stops the
   script; functions are there before their frame is reached; numbers become text with up to 17 digits
   where the older players gave 15; `Number("012")` is 12, where the reference says such text is octal.

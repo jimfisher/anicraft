@@ -59,7 +59,7 @@ from them; the code depends only on the bytes. The record layouts are in the mod
 ## Consequences
 
 - Every timeline of the files it was checked on decodes.
-- **Still open:** scripts on buttons and movie clips, which are left out and counted; 8-bit sounds;
+- **Still open:** scripts on movie clips, which are left out and counted (buttons' run, ADR 0148); 8-bit sounds;
   MX's button and movie clip settings, Flash 4's
   texts, and CS3's shapes and texts of its own (not in any file seen: skipped and reported if they
   differ from the nearest version's); bitmap fills and filters, as in ADR 0120.

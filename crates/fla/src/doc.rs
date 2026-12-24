@@ -191,7 +191,7 @@ pub(crate) fn import_limited(data: &[u8], max_converted: usize, max_edges: usize
         // As the XFL importer: ActionScript 3.0 unless the file says otherwise.
         _ => Language::ActionScript3,
     };
-    let player = library::player_version(&contents).filter(|_| language == Language::ActionScript1or2);
+    let player = library::player_version(&contents).or(edition.newest_player()).filter(|_| language == Language::ActionScript1or2);
     let mut streams_left = (data.len() as u64).saturating_mul(2);
     let (bitmaps, sounds) = media(&Source { file: &file, contents: &contents, edition }, &folders, &mut doc, &mut report, &mut streams_left, max_pixels);
     // Symbols first, so instances can refer to any of them.

@@ -489,7 +489,7 @@ fn flash_5_action_lists_become_scripts() {
     // Going to another scene was never seen in a file, so it is named, not guessed.
     assert_eq!(report.skipped.get(UNKNOWN_STEPS), Some(&1));
     assert_eq!(report.kept.get("frame scripts rebuilt from a list of actions"), Some(&1));
-    assert_eq!(report.skipped.get("scripts on instances (left out; frame scripts are kept)"), Some(&2));
+    assert_eq!(report.skipped.get("scripts on movie clips, and on buttons for events they don't have here (left out)"), Some(&2));
     assert_eq!(report.skipped.len(), 2, "{:?}", report.skipped);
 }
 
@@ -642,12 +642,15 @@ fn a_keyframe_whose_actions_do_not_decode_keeps_its_place_and_artwork() {
 }
 
 #[test]
-fn scripts_from_before_actionscript_3_are_kept_as_what_they_are() {
+fn scripts_from_before_actionscript_3_run_when_they_are_in_the_subset() {
     for p in [MX, MX2004] {
-        let page = W::new(p).page(&|w| w.layer("a", &W::normal, &|w| w.frame(1, 0, "", &W::empty, &|w| w.script("stop();"), &nothing)));
-        let (doc, report) = open(p, page);
-        assert!(doc.scenes[0].timeline.layers[0].keyframes[0].script.is_some());
-        assert_eq!(report.kept.get(&format!("frame scripts in {}", anicraft_doc::Language::ActionScript1or2.label())), Some(&1));
+        let what = format!("frame scripts in {}", anicraft_doc::Language::ActionScript1or2.label());
+        for (text, runs) in [("stop();", true), ("loadMovie(\"a.swf\", 1);", false)] {
+            let page = W::new(p).page(&|w| w.layer("a", &W::normal, &|w| w.frame(1, 0, "", &W::empty, &|w| w.script(text), &nothing)));
+            let (doc, report) = open(p, page);
+            assert!(doc.scenes[0].timeline.layers[0].keyframes[0].script.is_some(), "kept either way");
+            assert_eq!((report.runs.contains_key(&what), report.kept.contains_key(&what)), (runs, !runs), "{text}");
+        }
     }
 }
 

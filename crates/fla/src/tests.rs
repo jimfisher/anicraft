@@ -1717,12 +1717,14 @@ fn library_folders_nest_by_their_parents_and_a_loop_stays_at_the_root() {
 }
 
 #[test]
-fn the_flash_player_a_file_publishes_for_is_read() {
+fn the_flash_player_a_file_publishes_for_is_read_in_both_string_forms() {
     use super::library::player_version;
     let wide = [vec![0, 9], cstr("Vector::Version"), cstr("7"), cstr("Vector::Other")].concat();
     assert_eq!(player_version(&wide), Some(7));
+    let narrow = [&[0, 15][..], b"Vector::Version", &[1], b"5", &[14], b"Vector::Report"].concat();
+    assert_eq!(player_version(&narrow), Some(5));
     // Another key that only starts the same, no number, and no key.
-    for bytes in [[cstr("Vector::VersionString"), cstr("5")].concat(), [cstr("Vector::Version"), cstr("x")].concat(), vec![15], vec![]] {
+    for bytes in [[&[21][..], b"Vector::VersionString", &[1], b"5"].concat(), [&[15][..], b"Vector::Version", &[1], b"x"].concat(), vec![15], vec![]] {
         assert_eq!(player_version(&bytes), None);
     }
 }

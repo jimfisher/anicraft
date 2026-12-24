@@ -20,8 +20,12 @@ mod lower;
 pub use handlers::button_handlers;
 
 use crate::as3::ir::Rules;
-use crate::as3::{Compiled, MAX_RUN_BYTES, Problem, lex, parse};
+use crate::as3::{Compiled, MAX_PROBLEMS, MAX_RUN_BYTES, Problem, lex, parse};
 use lex::{Tok, Token};
+
+/// How the `.fla` importer starts the comment that stands for a step it doesn't know
+/// (ADR 0147). A script with one has a gap, so it doesn't run.
+pub const UNKNOWN_STEP: &str = "// An action AniCraft doesn't know:";
 
 /// The newest Flash Player that ignored upper and lower case and read `undefined` as 0.
 const LAST_LOOSE_PLAYER: u8 = 6;
@@ -38,12 +42,26 @@ pub fn compile(src: &str, player: Option<u8>) -> Result<Compiled, Vec<Problem>> 
     if src.len() > MAX_RUN_BYTES {
         return Err(vec![Problem::whole(format!("the script is longer than {} KiB, the most that runs", MAX_RUN_BYTES / 1024))]);
     }
+    let gaps = unknown_steps(src);
+    if !gaps.is_empty() {
+        return Err(gaps);
+    }
     let mut toks = joined(lex::tokens(src).map_err(|p| vec![p])?);
     if rules(player) == Rules::Flash6 {
         toks = lower::spelled(toks);
     }
     let prog = parse::parse_as2(&toks).map_err(|p| vec![p])?;
     lower::lower(&prog, player)
+}
+
+/// The lines that stand for steps the importer didn't know.
+fn unknown_steps(src: &str) -> Vec<Problem> {
+    (1u32..)
+        .zip(src.lines())
+        .filter(|(_, l)| l.trim_start().starts_with(UNKNOWN_STEP))
+        .map(|(line, _)| Problem { line, column: 1, message: "the file has an action here that AniCraft doesn't know, so the script would run with a step missing".into() })
+        .take(MAX_PROBLEMS)
+        .collect()
 }
 
 /// `<` and `>` side by side are the older "not equal", `<>`.

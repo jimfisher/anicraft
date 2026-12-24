@@ -370,11 +370,14 @@ pub fn player_version(contents: &[u8]) -> Option<u8> {
     setting(contents, "Vector::Version")?.parse().ok().filter(|v| *v > 0)
 }
 
-/// A publish setting, from the key and value strings `Contents` holds.
+/// A publish setting, from the key and value strings `Contents` holds: byte strings up to
+/// Flash MX, and UTF-16 ones in files saved since.
 fn setting(contents: &[u8], key: &str) -> Option<String> {
-    let mut needle = vec![0xFF, 0xFE, 0xFF, u8::try_from(key.len()).ok()?];
-    needle.extend(key.encode_utf16().flat_map(u16::to_le_bytes));
-    let at = contents.windows(needle.len()).position(|w| w == needle.as_slice())?;
-    let (value, _) = crate::text::cstring(contents, at.checked_add(needle.len())?).ok()?;
+    let len = u8::try_from(key.len()).ok()?;
+    let wide = [0xFF, 0xFE, 0xFF, len].into_iter().chain(key.encode_utf16().flat_map(u16::to_le_bytes)).collect::<Vec<u8>>();
+    let narrow = [len].into_iter().chain(key.bytes()).collect::<Vec<u8>>();
+    let after = |needle: &[u8]| contents.windows(needle.len()).position(|w| w == needle)?.checked_add(needle.len());
+    let at = after(&wide).or_else(|| after(&narrow))?;
+    let (value, _) = crate::text::cstring(contents, at).ok()?;
     Some(value.trim().chars().take(16).collect())
 }

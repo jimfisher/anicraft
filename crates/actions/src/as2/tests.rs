@@ -274,6 +274,12 @@ fn int_drops_the_fraction_of_any_number() {
 }
 
 #[test]
+fn a_rebuilt_script_with_a_missing_step_does_not_run() {
+    let (line, m) = err(&format!("// Rebuilt.\nstop();\n{UNKNOWN_STEP} type 0x7f, values []\n"));
+    assert!(line == 3 && m.contains("a step missing"), "{line}: {m}");
+}
+
+#[test]
 fn actionscript_3_reads_as_it_did() {
     use crate::as3;
     for src in ["r = 1 <> 2;", "var a:int = 1;\nvar b:Boolean = a and 1;", "with (hero) { stop(); }", "ifFrameLoaded (3) { stop(); }"] {

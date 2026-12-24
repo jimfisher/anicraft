@@ -161,8 +161,8 @@ any other Animate file, untitled, so saving asks for a new `.anicraft` name.
   drawn as Normal. The report names each of them.
 * **Actions from Flash 4 and 5** were often stored as a list of steps instead of a script. AniCraft
   writes a keyframe's steps out as a script, which says on its first line that it was rebuilt. A
-  step AniCraft doesn't know becomes a comment in the script, and the report counts it. Like other
-  ActionScript 1.0 and 2.0, these scripts are kept but don't run.
+  step AniCraft doesn't know becomes a comment in the script, the report counts it, and that
+  script doesn't run.
 * **Accented letters** in files from before Flash MX 2004 are read as Western Windows text. A file
   made on a Mac or in another language may show them wrong; its drawings aren't affected.
 

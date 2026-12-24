@@ -172,4 +172,14 @@ impl Edition {
     pub(crate) fn before_actionscript3(self) -> bool {
         self.contents < CONTENTS_FLASH8
     }
+
+    /// The newest Flash Player this version could publish for, while that was one that ignored
+    /// case and read `undefined` as 0: what a file that doesn't say was made for.
+    pub(crate) fn newest_player(self) -> Option<u8> {
+        match self.contents {
+            CONTENTS_FLASH4 | CONTENTS_FLASH5 => Some(5),
+            CONTENTS_MX => Some(6),
+            _ => None,
+        }
+    }
 }

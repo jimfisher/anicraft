@@ -6,6 +6,8 @@
 //! An action or a value not seen in a studied file is never guessed: it becomes a comment naming
 //! its type and values, and is counted.
 
+use anicraft_doc::actions::as2::UNKNOWN_STEP;
+
 /// The first line of every rebuilt script.
 const HEADING: &str = "// Rebuilt by AniCraft from Flash's list of actions.\n";
 /// Deepest indent written, so a hostile list can't make text far larger than itself.
@@ -128,5 +130,5 @@ fn describe((action, args): &Step) -> String {
         })
         .collect();
     let values = if values.is_empty() { "none".to_string() } else { values.join(", ") };
-    format!("// An action AniCraft doesn't know: type {action:#04x}, values {values}")
+    format!("{UNKNOWN_STEP} type {action:#04x}, values {values}")
 }
