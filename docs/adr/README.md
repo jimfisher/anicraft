@@ -26,3 +26,4 @@ has to renumber because another PR merged first.
 | 0135 | Pending | Restart after confirmed GPU device loss |
 | 0144 | #660 | Array previews, committed artwork and timeline animation |
 | 0147 | this pull request | Legacy `.fla` files of other Flash versions |
+| 0148 | this pull request | Running ActionScript 1.0 and 2.0 from source |
