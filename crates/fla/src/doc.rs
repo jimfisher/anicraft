@@ -516,7 +516,13 @@ fn keyframe(graph: &Graph, frame: &archive::FrameRec, start: u32, duration: u32,
     if !frame.script.trim().is_empty() {
         k.script = frame_script(&frame.script, ctx);
     }
-    if frame.actions != 0 {
+    if frame.rebuilt && k.script.is_some() {
+        ctx.report.keep("frame scripts rebuilt from a list of actions");
+    }
+    for _ in 0..frame.unknown_steps {
+        ctx.report.skip("actions AniCraft doesn't know (named in a comment in the rebuilt script)");
+    }
+    if frame.actions_lost {
         ctx.report.skip("frame actions stored as a list, from Flash 5 and earlier (left out)");
     }
     if frame.sound != 0 {
@@ -861,7 +867,7 @@ fn instance(inst: &archive::InstanceRec, ctx: &mut Ctx) -> Option<Element> {
     }
     // Older documents put handlers (`on (release) { … }`) on instances; only frame scripts
     // have a place yet (as in the XFL importer).
-    if !inst.script.trim().is_empty() || inst.actions != 0 {
+    if !inst.script.trim().is_empty() {
         ctx.report.skip("scripts on instances (left out; frame scripts are kept)");
     }
     let m = inst.matrix;

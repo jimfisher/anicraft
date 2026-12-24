@@ -463,7 +463,7 @@ fn listed_actions(w: &mut W) {
 }
 
 #[test]
-fn flash_5_action_lists_are_stepped_over_and_counted() {
+fn flash_5_action_lists_become_scripts() {
     let page = W::new(FLASH5).page(&|w| w.layer("a", &W::normal, &|w| {
         w.frame(1, 0, "one", &W::empty, &listed_actions, &nothing);
         w.frame(1, 0, "two", &W::empty, &W::no_actions, &|w| {
@@ -483,11 +483,144 @@ fn flash_5_action_lists_are_stepped_over_and_counted() {
     let k = &doc.scenes[0].timeline.layers[0].keyframes;
     assert_eq!(k.iter().map(|k| k.label.as_str()).collect::<Vec<_>>(), ["one", "two"]);
     assert_eq!(k[1].elements.iter().map(|e| e.name.as_str()).collect::<Vec<_>>(), ["player", ""]);
-    assert!(k[0].script.is_none(), "a list isn't passed off as a script");
-    assert_eq!(report.skipped.get("frame actions stored as a list, from Flash 5 and earlier (left out)"), Some(&1));
+    let script = source(&k[0]);
+    assert!(script.starts_with("// Rebuilt by AniCraft"), "a list isn't passed off as the author's text: {script}");
+    assert!(script.contains("\nstop();\n") && script.contains("\"Scene 2\", \"start\""), "{script}");
+    // Going to another scene was never seen in a file, so it is named, not guessed.
+    assert_eq!(report.skipped.get(UNKNOWN_STEPS), Some(&1));
+    assert_eq!(report.kept.get("frame scripts rebuilt from a list of actions"), Some(&1));
     assert_eq!(report.skipped.get("scripts on instances (left out; frame scripts are kept)"), Some(&2));
     assert_eq!(report.skipped.len(), 2, "{:?}", report.skipped);
 }
+
+#[test]
+fn a_flash_4_keyframe_that_only_plays_or_stops_keeps_its_action() {
+    for (action, text) in [(1u32, "\nplay();\n"), (2, "\nstop();\n")] {
+        let block = |w: &mut W| {
+            w.u32(1);
+            w.out.push(9);
+            w.u32(action);
+            w.bytes(&[1, 0, 0x80, 0xC1]);
+            w.bytes(&[0; 40]);
+        };
+        let page = W::new(FLASH4).page(&|w| w.layer("a", &W::normal, &|w| {
+            w.frame(5, 0, "one", &W::squares, &block, &nothing);
+            w.frame(2, 0, "two", &W::empty, &W::no_actions, &nothing);
+        }));
+        let (doc, report) = open(FLASH4, page);
+        let k = &doc.scenes[0].timeline.layers[0].keyframes;
+        assert!(source(&k[0]).ends_with(text), "{}", source(&k[0]));
+        assert_eq!(k.iter().map(|k| (k.start, k.duration, k.elements.len())).collect::<Vec<_>>(), [(0, 5, 3), (5, 2, 0)]);
+        assert!(report.skipped.is_empty(), "{:?}", report.skipped);
+    }
+}
+
+/// A keyframe's kept script, as text.
+fn source(k: &anicraft_doc::Keyframe) -> &str {
+    match &k.script {
+        Some(anicraft_doc::FrameScript::Source(s)) => &s.text,
+        other => panic!("no script kept: {other:?}"),
+    }
+}
+
+/// One value of a listed action.
+enum V {
+    N(u32),
+    S(&'static str),
+}
+
+/// The script made of a list of `steps`, and what the import said.
+fn rebuilt(steps: &[(u32, &[V])]) -> (String, crate::Report) {
+    let list = |w: &mut W| {
+        for v in [0, 0, 5, steps.len() as u32] {
+            w.u32(v);
+        }
+        for (action, values) in steps {
+            w.u32(*action);
+            for v in *values {
+                match v {
+                    V::N(n) => w.u32(*n),
+                    V::S(s) => w.string(s),
+                }
+            }
+        }
+    };
+    let page = W::new(FLASH5).page(&|w| w.layer("a", &W::normal, &|w| w.frame(1, 0, "", &W::empty, &list, &nothing)));
+    let (doc, report) = open(FLASH5, page);
+    (source(&doc.scenes[0].timeline.layers[0].keyframes[0]).to_string(), report)
+}
+
+#[test]
+fn a_rebuilt_script_keeps_the_authors_blocks_and_words() {
+    use V::{N, S};
+    let (script, report) = rebuilt(&[
+        (0x18, &[N(0), S("greeting"), N(0), S("say \"hi\""), N(0)]),
+        (0x18, &[N(0), S("this.n"), N(0), S("n+1"), N(1)]),
+        (0x0F, &[N(0), S("(n<>5)&&ready")]),
+        (0x32, &[N(0), S("this.lamp"), N(1)]),
+        (0x00, &[N(0), N(1), S(""), S("second"), N(1)]),
+        (0x33, &[]),
+        (0x11, &[N(0), S("n>9")]),
+        (0x00, &[N(0), N(2), S(""), S("first"), N(0)]),
+        (0x10, &[]),
+        (0x00, &[N(0), N(0), S(""), S("15"), N(1)]),
+        (0x12, &[]),
+        (0x1C, &[N(0), S("done")]),
+    ]);
+    let body = script.split_once('\n').expect("a heading").1;
+    assert_eq!(body, r#"greeting = "say \"hi\"";
+this.n = n+1;
+if ((n<>5)&&ready) {
+    with (this.lamp) {
+        gotoAndPlay("second");
+    }
+} else if (n>9) {
+    gotoAndStop(first);
+} else {
+    gotoAndPlay(15);
+}
+// done
+"#);
+    assert!(report.skipped.is_empty(), "{:?}", report.skipped);
+}
+
+#[test]
+fn an_action_not_known_is_named_in_the_script_and_counted() {
+    use V::{N, S};
+    let (script, report) = rebuilt(&[
+        (0x29, &[N(1), S("odd")]),
+        (0x0B, &[N(0), N(64), N(0)]), // a button event no studied file has
+        (0x02, &[]),
+        (0x0C, &[]),
+        (0x01, &[]),
+    ]);
+    assert!(script.contains("type 0x29, values 1, \"odd\""), "{script}");
+    assert!(script.contains("type 0x0b") && !script.contains("on ("), "an unknown event isn't guessed: {script}");
+    assert_eq!(script.matches('{').count(), script.matches('}').count(), "{script}");
+    assert!(script.ends_with("\nplay();\n"), "the steps after it are kept: {script}");
+    assert_eq!(report.skipped.get(UNKNOWN_STEPS), Some(&2));
+}
+
+#[test]
+fn a_hostile_list_of_blocks_stays_small() {
+    use V::{N, S};
+    let open: (u32, &[V]) = (0x0F, &[N(0), S("a")]);
+    let (script, _) = rebuilt(&[open; 5000]);
+    assert!(script.len() < 5000 * 64, "{} bytes", script.len());
+    let (script, _) = rebuilt(&[(0x12, &[] as &[V]); 50]); // closers alone
+    assert!(script.ends_with("}\n"));
+}
+
+/// A blank line of the list compiles to nothing.
+#[test]
+fn an_empty_action_is_a_note_not_a_gap() {
+    use V::{N, S};
+    let (script, report) = rebuilt(&[(0x02, &[]), (0x29, &[N(1), S("")])]);
+    assert!(script.contains("stop();\n// (An empty action"), "{script}");
+    assert_eq!(report.skipped.get(UNKNOWN_STEPS), None);
+}
+
+const UNKNOWN_STEPS: &str = "actions AniCraft doesn't know (named in a comment in the rebuilt script)";
 
 #[test]
 fn a_keyframe_whose_actions_do_not_decode_keeps_its_place_and_artwork() {
