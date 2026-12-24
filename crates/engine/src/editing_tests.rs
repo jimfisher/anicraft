@@ -193,6 +193,15 @@ fn the_stage_shows_the_open_symbol_in_place_over_the_dimmed_stage() {
     assert!(blue[2] > 0.95 && blue[0] > 0.5 && blue[0] < 0.8, "{blue:?}");
     // The document itself is untouched by the picture.
     assert_eq!(s.doc.library.len(), 1);
+    // Another frame of the symbol is another picture of the same run; an edit starts a new run.
+    let next = s.stage_picture_at(1);
+    assert_ne!(next.state, pic.state);
+    assert_eq!(next.run, pic.run);
+    s.set_frame(1);
+    assert_eq!(s.stage_picture().state, next.state, "the picture asked for ahead is the one shown there");
+    s.set_frame(0);
+    run(&mut s, "draw.rect", json!({"x": 5, "y": 5, "w": 5, "h": 5}));
+    assert_ne!(s.stage_picture().run, pic.run);
     // Back on the stage, the picture is the document.
     run(&mut s, "symbol.exit", json!({}));
     assert_eq!(s.stage_picture().state, s.state);
