@@ -1155,6 +1155,7 @@ var AniCraft = (function () {
     if (!n) return "the stage isn't a text field";
     if (n.kind !== TEXT) return "“" + n.name + "” is " + kindName(n.kind) + ", not a text field";
     this.r.setFieldText(n.path, text);
+    this.r.fieldToVar(n.path);
     return undefined;
   };
   // `field.htmlText = …`, `maxChars`, `restrict` (player.rs `set_field`).
@@ -1168,6 +1169,7 @@ var AniCraft = (function () {
     if (!n) return "the stage isn't a text field";
     if (n.kind !== TEXT) return "“" + n.name + "” is " + kindName(n.kind) + ", not a text field";
     this.r.setFieldMember(n.path, p, v);
+    this.r.fieldToVar(n.path);
     return undefined;
   };
   Script.prototype.trace = function (line) {
@@ -1315,11 +1317,13 @@ var AniCraft = (function () {
       while (suf < Math.min(a.length, b.length) - pre && a[a.length - 1 - suf] === b[b.length - 1 - suf]) suf++;
       fs.rich = { runs: typeIntoRuns(fs.rich.runs, pre, a.length - suf, b.length - suf - pre), paras: editParagraphs(fs.rich.paras, a, pre, a.length - suf, b.slice(pre, b.length - suf)) };
     }
+    // The run looks at the stage first: the variable a field shows has the text before this.
+    const r = v !== before ? new Run(this) : null;
+    if (r) r.refresh();
     fs.text = v;
     fs.caret = fs.anchor = Array.from(v).length;
-    if (v !== before) {
-      const r = new Run(this);
-      r.refresh();
+    if (r) {
+      r.fieldToVar(n.path);
       r.rememberGraphics();
       r.changed(n.path);
       this.changed = r.finish();
@@ -1383,6 +1387,8 @@ var AniCraft = (function () {
     this.output = [];
     this.dropped = 0;
     this.sounds = [];
+    // The text fields on the stage that show a variable (see bind).
+    this.bound = [];
     this.fuel = MAX_FUEL_PER_STEP;
     // The frame each graphic showed when the step began: one on another frame at its end has
     // entered it (and starts its sounds).
@@ -1479,8 +1485,49 @@ var AniCraft = (function () {
     }
     if (st.hover !== null && !all.has(keyOf(st.hover))) st.hover = null;
     if (st.pressed !== null && !all.has(keyOf(st.pressed))) st.pressed = null;
+    this.bind();
   };
-  // Sets a variable of timeline `on`.
+  // Finds the fields on the stage that show a variable (player.rs `bind`). Each shows its value;
+  // a variable that has none yet starts as the field's text.
+  Run.prototype.bind = function () {
+    this.bound = [];
+    for (const n of this.nodes) {
+      if (n.kind !== TEXT || !n.tf.va) continue;
+      const [path, name] = n.tf.va;
+      const [i] = this.resolve(this.timelineNode(n.owner), { t: segsOf(path) });
+      const on = i < 0 ? undefined : this.nodes[i];
+      if (!on || (on.kind !== ROOT && on.kind !== CLIP)) continue;
+      this.bound.push({ field: n, on: on.path, key: keyOf(on.path), name: name });
+      const vars = this.st.vars.get(keyOf(on.path));
+      if (vars && name in vars.v) this.showVar(on.path, name);
+      else this.fieldToVar(n.path);
+    }
+  };
+  // Node `i`, or the nearest timeline that has variables around it (a button has none).
+  Run.prototype.timelineNode = function (i) {
+    let n = this.nodes[i];
+    while (n && n.kind !== ROOT && n.kind !== CLIP && n.owner !== i) {
+      i = n.owner;
+      n = this.nodes[i];
+    }
+    return i;
+  };
+  // Variable `name` of timeline `on` changed: the fields bound to it show it.
+  Run.prototype.showVar = function (on, name) {
+    const key = keyOf(on);
+    for (const b of this.bound) {
+      if (b.key !== key || b.name !== name) continue;
+      const text = textOf("flash6", this.st.vars.get(key).v[name]);
+      if (fieldValue(this.st.fields.get(b.field.key), b.field.tf) !== fit(text)) this.setFieldText(b.field.path, text);
+    }
+  };
+  // Field `path`'s text changed: the variable it is bound to is that text, and so are the other
+  // fields bound to it.
+  Run.prototype.fieldToVar = function (path) {
+    const b = this.bound.find((x) => samePath(x.field.path, path));
+    if (b) this.setVar(b.on, b.name, fieldValue(this.st.fields.get(b.field.key), b.field.tf));
+  };
+  // Sets a variable of timeline `on`, and the fields that show it.
   Run.prototype.setVar = function (on, name, v) {
     const k = keyOf(on);
     let vars = this.st.vars.get(k);
@@ -1489,6 +1536,7 @@ var AniCraft = (function () {
       this.st.vars.set(k, vars);
     }
     vars.v[name] = v;
+    this.showVar(on, name);
   };
   Run.prototype.queue = function (path) {
     if (!this.pending.some((p) => samePath(p, path))) this.pending.push(path);
@@ -2857,6 +2905,7 @@ var AniCraft = (function () {
     clampField(fs, n.tf);
     if (go(new Editor(n.tf, fs))) {
       clampField(fs, n.tf);
+      this.fieldToVar(n.path);
       this.changed(n.path);
     }
   };

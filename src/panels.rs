@@ -1893,7 +1893,7 @@ fn text_field_rows(app: &mut App, ui: &mut egui::Ui, e: &anicraft_engine::doc::E
     }
     if !f.variable.is_empty() {
         row(ui, tr!("Variable"), |ui| {
-            ui.label(text(Type::Data, f.variable.as_str())).on_hover_text(tr!("Kept from the Animate document: an ActionScript 1.0 or 2.0 variable, which doesn't run here"));
+            ui.label(text(Type::Data, f.variable.as_str())).on_hover_text(tr!("The ActionScript 1.0 or 2.0 variable this field shows, in Test Movie and the HTML canvas export"));
         });
     }
     ui.add_space(4.0);

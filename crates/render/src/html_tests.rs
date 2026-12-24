@@ -1104,6 +1104,49 @@ fn the_js_player_runs_text_fields_like_the_rust_player() {
     assert!(lines.iter().any(|l| l.starts_with("Listener onKey stopped: line ") && l.ends_with("no instance named “name_txt” here")), "{lines:?}");
 }
 
+/// Fields that show a variable (ADR 0148): set by scripts here and in a clip, typed into, set
+/// through the field's own name, and gone and back with their frame.
+#[test]
+fn both_players_keep_a_field_and_its_variable_one_text() {
+    use anicraft_doc::actions::{Language, SourceScript};
+    use anicraft_doc::{TextField, TextKind};
+    let show = |kind, v: &str| Some(TextField { variable: v.into(), ..TextField::new(kind) });
+    let as2 = |k: &mut Arc<Keyframe>, src: &str| Arc::make_mut(k).script = Some(FrameScript::Source(Arc::new(SourceScript::new(Language::ActionScript1or2, src).for_player(Some(5)))));
+    let mut d = fields_doc();
+    let mut card = layer(101, vec![kf(0, 1, vec![field_el(60, "", Vec2::new(0.0, 0.0), (40.0, 20.0), "", show(TextKind::Dynamic, "Line"))], vec![], "")]);
+    as2(&mut Arc::make_mut(&mut card).keyframes[0], "line = _root.who;");
+    d.library = vec![symbol(100, SymbolKind::MovieClip, vec![card])];
+    let fields = vec![
+        field_el(50, "", Vec2::new(10.0, 10.0), (100.0, 20.0), "draft", show(TextKind::Dynamic, "total")),
+        field_el(51, "", Vec2::new(10.0, 40.0), (120.0, 20.0), "Ann", show(TextKind::Input, "_root.who")),
+        field_el(53, "", Vec2::new(10.0, 70.0), (120.0, 20.0), "", show(TextKind::Dynamic, "who")),
+        field_el(54, "", Vec2::new(10.0, 80.0), (120.0, 20.0), "as is", show(TextKind::Dynamic, "/old:who")),
+        inst(52, 100, "card", Affine::translate(150.0, 60.0), vec![]),
+    ];
+    let mut scripts = layer(1, (0..4).map(|f| kf(f, 1, vec![], vec![], "")).collect());
+    let frames = ["trace(total + \"/\" + who);\ntotal = 0.5 + 2;", "trace(who);\ncard.line = who + \"!\";\nvar gap;\ntotal = gap;", "trace(\"[\" + total + \"]\" + card.line);\nwho = \"Bo\";", "gotoAndPlay(1);"];
+    for (k, src) in Arc::make_mut(&mut scripts).keyframes.iter_mut().zip(frames) {
+        as2(k, src);
+    }
+    d.timeline_mut(0).layers = vec![scripts, layer(2, vec![kf(0, 3, fields, vec![], ""), kf(3, 1, vec![], vec![], "")])];
+    d.sanitize();
+    let m = movie(&d, &HtmlOptions::default());
+    assert_eq!(m.report.get(KEPT_SCRIPTS), None, "every script runs: {:?}", m.report);
+    let name = at(30.0, 50.0);
+    let mut script = vec![(vec![Event::Down(name), Event::Up(name), Event::Char('i')], vec![])];
+    script.extend((0..9).map(|_| (vec![], vec![])));
+    let lines = compare(&d, &script);
+    for want in ["draft/Ann", "[]", "/Bo"] {
+        assert!(lines.iter().any(|l| l.contains(want)), "never wrote {want:?}: {lines:?}");
+    }
+    assert!(lines.iter().any(|l| l.contains('i') && l.contains("Ann") && !l.contains('/')), "what was typed is the variable: {lines:?}");
+    // The page's own text box hands the player its whole text.
+    let mut js = Js::new(&m);
+    js.eval("P.start()");
+    assert_eq!(js.eval("P.typed('51', 'Cy')"), json!("Cy"));
+    assert_eq!(js.eval("[P.fieldText('51'), P.fieldText('53'), P.fieldText('54')]"), json!(["Cy", "Cy", "as is"]));
+}
+
 /// The fields movie with the rest of the field API (ADR 0107): `htmlText` set (with hostile
 /// markup) and read back, on a touched and an untouched field with authored runs; `maxChars` and
 /// `restrict`; a change listener and the input field's change actions; wrong-kind messages.

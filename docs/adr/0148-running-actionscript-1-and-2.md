@@ -73,6 +73,10 @@ variables, `if`, clip properties and `Math.random`, and some ask the loader how 
 * `getBytesLoaded()` and `getBytesTotal()` give one fixed number: the movie is wholly loaded, and there
   is no `.swf` to measure. A script that shows a size in bytes shows a made-up one.
 * `_rotation` reads from -180 to 180, and `newline` is a carriage return, as documented.
+* **Text fields that show a variable** (`anicraft_doc::bound`). The field and the variable are one
+  text, both ways, as Adobe's reference describes: setting the variable changes the field, typing
+  changes the variable, and one no script has set starts as the field's text. The name may be a
+  path (`_root.total`). The slash syntax (`/clip:name`) isn't read, and such a field keeps its text.
 * Differences left: the player keeps `_alpha` in 0 to 100; a property set to no number stops the
   script; functions are there before their frame is reached; numbers become text with up to 17 digits
   where the older players gave 15; `Number("012")` is 12, where the reference says such text is octal.
@@ -97,9 +101,9 @@ The first version was written from general knowledge of the language, then check
 against these public documents, which corrected the player versions, `newline`, `_rotation`, `int` and
 missing clips:
 
-* Adobe, *ActionScript 2.0 Language Reference* (Flash CS5 edition): global functions, constants, operators, statements and `MovieClip`.
-* Macromedia, *Learning ActionScript 2.0 in Flash* (Flash 8): "About case sensitivity", operator
-  precedence, and appendix D on earlier players.
+* Adobe, *ActionScript 2.0 Language Reference* (Flash CS5 edition): global functions, constants, operators, statements, `MovieClip` and `TextField.variable`.
+* Macromedia, *Learning ActionScript 2.0 in Flash* (Flash 8): "About case sensitivity", "About text
+  field instance and variable names", operator precedence, and appendix D on earlier players.
 * ECMA-262, 3rd edition, for the conversions ActionScript shares with ECMAScript.
 
 Results were also compared with movies a contributor made and published: the compiled actions in their

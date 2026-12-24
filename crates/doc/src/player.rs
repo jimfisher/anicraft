@@ -14,7 +14,7 @@
 //! frames entered, instances walked, output lines), so a `goto` loop ends in a message instead
 //! of a hang.
 
-use crate::actions::as3::ir::{Base, Function, ListenEvent, Place, Prop, Value};
+use crate::actions::as3::ir::{Base, Function, ListenEvent, Place, Prop, Rules, Value};
 use crate::actions::as3::run::{self, Stop, World};
 use crate::actions::as3::{Compiled, Decls, MovieVars, Problem, SceneFrames};
 use crate::actions::{Action, ButtonEvent, EventHandler, FrameRef, FrameScript, PluginScript, Property, Seg, Target};
@@ -722,6 +722,11 @@ struct Run<'a, 'h> {
     decls: BTreeMap<TimelineRef, Arc<Decls>>,
     /// The movie's variables, once a script needs to know of another timeline's (ADR 0148).
     movie: Option<Arc<MovieVars>>,
+    /// The text fields on the stage that show a variable, each with the timeline it is on and
+    /// its name ([`crate::bound`]).
+    bound: Vec<(InstancePath, InstancePath, String)>,
+    /// The rules those variables follow, once a field asks.
+    bound_rules: Option<Option<Rules>>,
     /// Script fuel left this step.
     fuel: u64,
     /// What is left of [`MAX_WORK_PER_STEP`].
@@ -730,7 +735,7 @@ struct Run<'a, 'h> {
 
 impl<'a, 'h> Run<'a, 'h> {
     fn new(doc: &'a Document, st: PlayerState, host: &'h mut dyn ScriptHost) -> Self {
-        Run { doc, st, host, nodes: Vec::new(), dirty: true, pending: VecDeque::new(), actions: 0, enters: 0, halted: false, output: Vec::new(), dropped: 0, sounds: Vec::new(), graphics: BTreeMap::new(), decls: BTreeMap::new(), movie: None, fuel: MAX_FUEL_PER_STEP, work: Work::new(MAX_WORK_PER_STEP) }
+        Run { doc, st, host, nodes: Vec::new(), dirty: true, pending: VecDeque::new(), actions: 0, enters: 0, halted: false, output: Vec::new(), dropped: 0, sounds: Vec::new(), graphics: BTreeMap::new(), decls: BTreeMap::new(), movie: None, bound: Vec::new(), bound_rules: None, fuel: MAX_FUEL_PER_STEP, work: Work::new(MAX_WORK_PER_STEP) }
     }
 
     fn remember_graphics(&mut self) {
@@ -861,6 +866,67 @@ impl<'a, 'h> Run<'a, 'h> {
                 *slot = None;
             }
         }
+        self.bind();
+    }
+
+    /// Finds the fields on the stage that show a variable. Each shows its value; a variable that
+    /// has none yet starts as the field's text.
+    fn bind(&mut self) {
+        self.bound.clear();
+        let with: Vec<usize> = self.nodes.iter().enumerate().filter(|(_, n)| n.field().is_some_and(|(_, f)| !f.variable.is_empty())).map(|(i, _)| i).collect();
+        if with.is_empty() {
+            return;
+        }
+        let doc = self.doc;
+        let Some(rules) = *self.bound_rules.get_or_insert_with(|| crate::bound::rules(doc)) else { return };
+        for i in with {
+            let Some(n) = self.nodes.get(i) else { continue };
+            let Some(b) = n.field().and_then(|(_, f)| crate::bound::bound(f, rules)) else { continue };
+            let Ok(on) = self.resolve(self.timeline_node(n.owner), &b.at) else { continue };
+            let Some(on) = self.nodes.get(on).filter(|o| matches!(o.kind, NodeKind::Root | NodeKind::MovieClip)) else { continue };
+            let (field, on) = (n.path.clone(), on.path.clone());
+            self.bound.push((field.clone(), on.clone(), b.name.clone()));
+            if self.st.vars.get(&on).is_some_and(|m| m.contains_key(&b.name)) {
+                self.show_var(&on, &b.name);
+            } else {
+                self.field_to_var(&field);
+            }
+        }
+    }
+
+    /// Node `i`, or the nearest timeline that has variables around it (a button has none).
+    fn timeline_node(&self, mut i: usize) -> usize {
+        while let Some(n) = self.nodes.get(i).filter(|n| !matches!(n.kind, NodeKind::Root | NodeKind::MovieClip) && n.owner != i) {
+            i = n.owner;
+        }
+        i
+    }
+
+    /// Variable `name` of timeline `on` changed: the fields bound to it show it.
+    fn show_var(&mut self, on: &[ElementId], name: &str) {
+        let fields: Vec<InstancePath> = self.bound.iter().filter(|b| b.1 == on && b.2 == name).map(|b| b.0.clone()).collect();
+        if fields.is_empty() {
+            return;
+        }
+        let text = self.st.vars.get(on).and_then(|m| m.get(name)).map(crate::bound::shown).unwrap_or_default();
+        for path in fields {
+            let Some((t, _)) = self.field_node(&path) else { continue };
+            let Some(f) = t.field.as_ref() else { continue };
+            let now = self.st.fields.get(&path).map_or(t.text.as_str(), |s| s.value(&t));
+            if now != fit(f, &text) {
+                self.set_field_text(&path, &text);
+            }
+        }
+    }
+
+    /// Field `path`'s text changed: the variable it is bound to is that text, and so are the
+    /// other fields bound to it.
+    fn field_to_var(&mut self, path: &[ElementId]) {
+        let Some((_, on, name)) = self.bound.iter().find(|b| b.0 == path).cloned() else { return };
+        let Some((t, _)) = self.field_node(path) else { return };
+        let text = Value::str(self.st.fields.get(path).map_or(t.text.as_str(), |s| s.value(&t)));
+        self.st.vars.entry(on.clone()).or_default().insert(name.clone(), text);
+        self.show_var(&on, &name);
     }
 
     /// Queues a timeline whose new frame's actions must run (once, however often it moved).
@@ -1584,6 +1650,7 @@ impl<'a, 'h> Run<'a, 'h> {
         let changed = go(&mut Editor { block: &t, field: &f, st }, look.as_deref());
         if changed.text {
             self.relayout(&path);
+            self.field_to_var(&path);
             self.changed(&path);
         } else if changed.caret {
             scroll_to_caret(&t, &f, self.st.fields.entry(path).or_default());
@@ -1785,11 +1852,16 @@ fn scene_frames(doc: &Document, which: TimelineRef) -> Vec<Vec<SceneFrames>> {
     clip.into_iter().chain([main]).collect()
 }
 
-/// Every variable the movie's scripts set (ADR 0148): a script may read another timeline's
-/// (`_root.score`).
+/// Every variable the movie's scripts and text fields set (ADR 0148): a script may read another
+/// timeline's (`_root.score`).
 pub fn movie_vars(doc: &Document) -> MovieVars {
     let clips = doc.library.iter().filter(|s| s.kind == SymbolKind::MovieClip).map(|s| &s.timeline);
-    MovieVars::build(doc.scenes.iter().map(|s| &s.timeline).chain(clips).flat_map(timeline_scripts).map(|(_, _, c)| c))
+    let mut m = MovieVars::build(doc.scenes.iter().map(|s| &s.timeline).chain(clips).flat_map(timeline_scripts).map(|(_, _, c)| c));
+    // A field gives its variable a value, on whichever timeline it names.
+    let fields = crate::bound::names(doc);
+    m.all.extend(fields.iter().cloned());
+    m.from_outside.extend(fields);
+    m
 }
 
 /// Why a compiled script on timeline `which` doesn't run there: names it takes from other
@@ -1894,6 +1966,7 @@ impl World for Script<'_, '_, '_> {
         }
         let path = n.path.clone();
         self.r.set_field_text(&path, &text);
+        self.r.field_to_var(&path);
         Ok(())
     }
 
@@ -1909,6 +1982,7 @@ impl World for Script<'_, '_, '_> {
         }
         let path = n.path.clone();
         self.r.set_field_member(&path, p, &v);
+        self.r.field_to_var(&path);
         Ok(())
     }
 
@@ -1938,6 +2012,8 @@ impl World for Script<'_, '_, '_> {
     fn write(&mut self, name: &str, v: Value) -> Result<(), String> {
         let t = *self.decls.vars.get(name).ok_or_else(|| format!("`{name}` isn't a variable of this timeline"))?;
         self.r.st.vars.entry(self.owner.clone()).or_default().insert(name.to_string(), t.coerce(v));
+        let owner = self.owner.clone();
+        self.r.show_var(&owner, name);
         Ok(())
     }
 
@@ -1967,7 +2043,8 @@ impl World for Script<'_, '_, '_> {
                 return Ok(());
             }
         };
-        self.r.st.vars.entry(path).or_default().insert(name.to_string(), v);
+        self.r.st.vars.entry(path.clone()).or_default().insert(name.to_string(), v);
+        self.r.show_var(&path, name);
         Ok(())
     }
 

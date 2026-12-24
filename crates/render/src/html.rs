@@ -460,6 +460,8 @@ struct Bake<'a> {
     sounds: Vec<Value>,
     sound_ix: HashMap<u64, usize>,
     notes: BTreeMap<&'static str, BTreeSet<u64>>,
+    /// The rules of the variables text fields show; none in a movie without the older ActionScript.
+    field_rules: Option<anicraft_doc::actions::as3::ir::Rules>,
 }
 
 impl<'a> Bake<'a> {
@@ -656,6 +658,10 @@ impl<'a> Bake<'a> {
         }
         if !f.on_change.is_empty() {
             o["oc"] = actions(&f.on_change);
+        }
+        // The variable it shows (ADR 0148): `[the timeline's path, name]`.
+        if let Some(b) = self.field_rules.and_then(|r| anicraft_doc::bound::bound(f, r)) {
+            o["va"] = json!([b.at.0, b.name]);
         }
         // Authored text in several colours: its pieces, each in its colour (ADR 0085).
         if !t.fills.is_empty() {
@@ -1082,6 +1088,7 @@ pub fn movie(doc: &Document, opts: &HtmlOptions) -> Movie {
         sounds: Vec::new(),
         sound_ix: HashMap::new(),
         notes: BTreeMap::new(),
+        field_rules: anicraft_doc::bound::rules(doc),
     };
     let scenes = doc.scenes.len();
     let mut timelines = Vec::with_capacity(scenes + used.len());

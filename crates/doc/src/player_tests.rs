@@ -977,6 +977,50 @@ fn a_fields_change_actions_run_in_its_timeline() {
     assert!(!serde_json::to_string(&TextField::new(TextKind::Input)).unwrap().contains("on_change"), "fields without one save as before");
 }
 
+/// `el` (a field) showing `variable`.
+fn showing(mut el: Arc<Element>, variable: &str) -> Arc<Element> {
+    if let ElementKind::Text(t) = &mut Arc::make_mut(&mut el).kind {
+        Arc::make_mut(t).field.as_mut().unwrap().variable = variable.into();
+    }
+    el
+}
+
+#[test]
+fn a_field_and_the_variable_it_shows_are_one_text() {
+    let card = symbol(100, SymbolKind::MovieClip, vec![layer(11, vec![as2(kf(0, 1, vec![showing(field(20, "", "", TextKind::Dynamic, 0.0, 0.0), "line")], vec![], ""), "line = _root.greeting;")])]);
+    let fields = vec![
+        showing(field(5, "", "draft", TextKind::Dynamic, 10.0, 10.0), "Total"),
+        showing(field(6, "", "Ann", TextKind::Input, 10.0, 50.0), "_root.who"),
+        showing(field(7, "", "", TextKind::Dynamic, 10.0, 90.0), "who"),
+        inst(8, 100, "card", 200.0, 0.0, vec![]),
+    ];
+    let first = "greeting = \"Hello\";\ntrace(total + \"/\" + who);\ntotal = 1 + 2;\ntrace(total + 1);";
+    let old = |k, src: &str| {
+        let mut k = as2(k, src);
+        if let Some(FrameScript::Source(s)) = &mut Arc::make_mut(&mut k).script {
+            *s = Arc::new((**s).clone().for_player(Some(5)));
+        }
+        k
+    };
+    let d = doc(vec![layer(1, vec![old(kf(0, 1, vec![], vec![], ""), first), old(kf(1, 1, vec![], vec![], ""), "stop();\ntrace(who);")]), layer(2, vec![kf(0, 2, fields, vec![], "")])], vec![card]);
+    let s = start(&d, &mut Mono);
+    // Before a script sets it, the variable is the authored text; `Total` is `total` in player 5.
+    assert_eq!(s.output, ["draft/Ann", "4"]);
+    assert_eq!(text_of(&s.state, 5).as_deref(), Some("3"));
+    assert_eq!(text_of(&s.state, 7).as_deref(), Some("Ann"), "two fields, one variable");
+    let inner = s.state.fields.get(&vec![ElementId(8), ElementId(20)]).expect("the clip's field was set");
+    assert_eq!(inner.text.as_deref(), Some("Hello"));
+    assert!(inner.look.is_some(), "and laid out, so it is drawn");
+    // What the viewer types is the variable's value, and the other field's text.
+    let ev = [Event::Down(Vec2::new(20.0, 55.0)), Event::Up(Vec2::new(20.0, 55.0)), Event::KeyDown(35), Event::Char('a')];
+    let s = input(&d, &s.state, &ev, &mut Mono);
+    assert_eq!((text_of(&s.state, 6).as_deref(), text_of(&s.state, 7).as_deref()), (Some("Anna"), Some("Anna")));
+    assert_eq!(step(&d, &s.state, &[], &mut Mono).output, ["Anna"]);
+    // ActionScript 3.0 has no such fields: the name is kept and the field is left alone.
+    let d = doc(vec![layer(1, vec![as3(kf(0, 1, vec![showing(field(5, "", "draft", TextKind::Dynamic, 0.0, 0.0), "n")], vec![], ""), "var n:int = 3;\nstop();")])], vec![]);
+    assert_eq!(text_of(&start(&d, &mut Mono).state, 5), None);
+}
+
 #[test]
 fn max_chars_and_restrict_limit_what_the_viewer_types() {
     let d = field_doc("stop();\ntrace(name_txt.maxChars, name_txt.restrict);\nname_txt.maxChars = 4;\nname_txt.restrict = \"A-Z0-9\";\ntrace(name_txt.maxChars, name_txt.restrict);");

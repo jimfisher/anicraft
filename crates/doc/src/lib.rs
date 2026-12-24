@@ -22,6 +22,7 @@ mod filter;
 mod easing;
 mod effects;
 mod eval;
+pub mod bound;
 pub mod field;
 mod hints;
 pub mod nine_slice;
@@ -1025,7 +1026,7 @@ pub struct TextField {
     /// Most characters the viewer may type (0: no limit).
     #[serde(default)]
     pub max_chars: u32,
-    /// The ActionScript 1/2 variable the field shows (kept from Animate documents, not run).
+    /// The ActionScript 1/2 variable the field shows ([`bound`]).
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub variable: String,
     /// What the field does when the viewer changes its text (input fields; ADR 0107): actions

@@ -235,6 +235,8 @@ stays within this subset runs in Test Movie and the HTML canvas export, exactly 
   one no frame script of the movie sets doesn't run, and says which.
 * **Loading checks**: `getBytesLoaded` and `getBytesTotal` are always equal, so a preloader goes
   straight on. The number itself isn't a real size.
+* **Text fields that show a variable**: the field follows the variable, and what the viewer types
+  becomes its value.
 * **Properties**: `_x`, `_y`, `_xscale`, `_yscale`, `_alpha`, `_rotation` and `_visible`; and to
   read, `_name`, `_xmouse`, `_ymouse`, `_currentframe`, `_totalframes` and `_framesloaded`.
 
