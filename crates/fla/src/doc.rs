@@ -898,10 +898,15 @@ pub fn stage(contents: &[u8]) -> Option<Stage> {
     let mut needle = vec![0xFF, 0xFE, 0xFF, 17];
     needle.extend_from_slice(&name);
     let at = find(contents, &needle)?;
-    let i32_at = |o: usize| -> Option<i32> { let s = at.checked_sub(o)?; contents.get(s..s + 4).and_then(|b| b.try_into().ok()).map(i32::from_le_bytes) };
-    let (left, right, top, bottom) = (i32_at(74)?, i32_at(70)?, i32_at(66)?, i32_at(62)?);
-    let fps = i32_at(13)? as f32 / 65536.0;
-    let bg = contents.get(at.checked_sub(21)?..at.checked_sub(17)?)?;
+    stage_from(contents, at.checked_sub(74)?)
+}
+
+/// The stage whose rectangle starts at `at`: its colour 53 bytes on, its frame rate 61.
+fn stage_from(contents: &[u8], at: usize) -> Option<Stage> {
+    let i32_at = |o: usize| -> Option<i32> { let s = at.checked_add(o)?; contents.get(s..s.checked_add(4)?).and_then(|b| b.try_into().ok()).map(i32::from_le_bytes) };
+    let (left, right, top, bottom) = (i32_at(0)?, i32_at(4)?, i32_at(8)?, i32_at(12)?);
+    let fps = i32_at(61)? as f32 / 65536.0;
+    let bg = contents.get(at.checked_add(53)?..at.checked_add(57)?)?;
     // In i64: edges a whole i32 range apart don't overflow.
     let (w, h) = ((i64::from(right) - i64::from(left)) / 20, (i64::from(bottom) - i64::from(top)) / 20);
     let edge = 1..=i64::from(anicraft_doc::MAX_STAGE_EDGE);

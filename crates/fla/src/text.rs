@@ -286,6 +286,29 @@ fn px(twips: i16) -> f32 {
     twips as f32 / 20.0
 }
 
+/// The end of an attribute block, after its letter spacing.
+struct Link {
+    url: String,
+    target: String,
+    standard_rendering: bool,
+    thickness: f32,
+    /// A byte that is zero in every file seen wasn't.
+    unknown: bool,
+}
+
+/// An attribute block's link, and the font rendering behind it.
+fn link(r: &mut Reader) -> Result<Link, TextError> {
+    let url = r.bare_string()?;
+    let fixed: [u8; 4] = r.bytes()?;
+    let target = r.bare_string()?;
+    let [_aa_mode, rendering] = r.bytes::<2>()?; // the first is 02 throughout the corpus
+    let thickness = r.f32()?;
+    r.f32()?; // zero throughout the corpus (the anti-alias sharpness?)
+    let end_zero = r.u8()?;
+    let unknown = fixed != [0; 4] || end_zero != 0;
+    Ok(Link { url, target, standard_rendering: rendering == 0, thickness: if thickness.is_finite() { thickness } else { 0.0 }, unknown })
+}
+
 /// One attribute block, and its bytes (pieces of one run have byte-identical blocks).
 fn block<'a>(r: &mut Reader<'a>, approximations: &mut Vec<&'static str>) -> Result<(RunStyle, &'a [u8]), TextError> {
     let start = r.at;
@@ -302,17 +325,11 @@ fn block<'a>(r: &mut Reader<'a>, approximations: &mut Vec<&'static str>) -> Resu
     let indent = px(r.i16()?);
     let margins: [u8; 4] = r.bytes()?;
     let letter_spacing = px(r.i16()?);
-    let url = r.bare_string()?;
-    let rest: [u8; 4] = r.bytes()?;
-    let target = r.bare_string()?;
-    let [_aa_mode, rendering] = r.bytes::<2>()?; // the first is 02 throughout the corpus
-    let thickness = r.f32()?;
-    r.f32()?; // zero throughout the corpus (the anti-alias sharpness?)
-    let end_zero = r.u8()?;
+    let link = link(r)?;
     if margins != [0; 4] {
         note(approximations, "text margins (not decoded yet)");
     }
-    if zero != 0 || rest != [0; 4] || end_zero != 0 {
+    if zero != 0 || link.unknown {
         note(approximations, "text attributes not decoded yet");
     }
     let shift = match position {
@@ -347,10 +364,10 @@ fn block<'a>(r: &mut Reader<'a>, approximations: &mut Vec<&'static str>) -> Resu
         line_spacing,
         indent,
         letter_spacing,
-        url,
-        target,
-        standard_rendering: rendering == 0,
-        anti_alias_thickness: if thickness.is_finite() { thickness } else { 0.0 },
+        url: link.url,
+        target: link.target,
+        standard_rendering: link.standard_rendering,
+        anti_alias_thickness: link.thickness,
     };
     Ok((style, r.data.get(start..r.at).unwrap_or_default()))
 }
