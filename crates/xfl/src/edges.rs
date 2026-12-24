@@ -101,6 +101,10 @@ pub fn fill_path(edges: &[Edge], style: u32) -> Path {
 
 /// [`fill_path`], and how many of its loops don't come back to their start: part of the outline
 /// is missing there, and the loop is closed straight across the gap.
+///
+/// Where an outline has a gap, more segments leave the vertex after it than arrive there. Those
+/// start first, so a loop goes from one side of the gap to the other and closing it bridges only
+/// the gap; begun anywhere else, it would close straight across the shape.
 pub fn fill_region(edges: &[Edge], style: u32) -> (Path, usize) {
     let mut segs: Vec<Seg> = Vec::new();
     for e in edges {
@@ -112,44 +116,61 @@ pub fn fill_region(edges: &[Edge], style: u32) -> (Path, usize) {
         }
     }
     let mut by_start: HashMap<(i64, i64), Vec<usize>> = HashMap::new();
+    let mut unmatched: HashMap<(i64, i64), i64> = HashMap::new(); // segments leaving less arriving
     for (i, s) in segs.iter().enumerate() {
         // Zero-length segments carry no area and would confuse the chaining.
         if key(s.from) != key(s.to) {
             by_start.entry(key(s.from)).or_default().push(i);
+            *unmatched.entry(key(s.from)).or_default() += 1;
+            *unmatched.entry(key(s.to)).or_default() -= 1;
         }
     }
     let mut used = vec![false; segs.len()];
     let mut path = Path::new();
     let mut gaps = 0;
-    for first in 0..segs.len() {
-        if used.get(first).copied().unwrap_or(true) || segs.get(first).is_some_and(|s| key(s.from) == key(s.to)) {
-            continue;
-        }
-        let Some(&start) = segs.get(first) else { continue };
-        path.move_to(start.from);
-        let mut at = first;
-        let mut closed = false;
-        while let Some(s) = segs.get(at).copied() {
-            if let Some(u) = used.get_mut(at) {
-                *u = true;
+    for gaps_first in [true, false] {
+        for (first, start) in segs.iter().enumerate() {
+            if used.get(first).copied().unwrap_or(true) || key(start.from) == key(start.to) {
+                continue;
             }
-            push_seg(&mut path, &s);
-            if key(s.to) == key(start.from) {
-                closed = true;
-                break;
+            if gaps_first && unmatched.get(&key(start.from)).is_none_or(|&n| n <= 0) {
+                continue;
             }
-            let next = by_start.get(&key(s.to)).and_then(|v| v.iter().copied().find(|&j| !used.get(j).copied().unwrap_or(true)));
-            match next {
-                Some(j) => at = j,
-                None => break,
+            if !fill_loop(&segs, first, &by_start, &mut used, &mut path) {
+                gaps += 1;
+                if let Some(n) = unmatched.get_mut(&key(start.from)) {
+                    *n -= 1;
+                }
             }
         }
-        if !closed {
-            gaps += 1;
-        }
-        path.close();
     }
     (path, gaps)
+}
+
+/// One loop of [`fill_region`] from segment `first`, added to `path` and closed: whether it came
+/// back to its start by itself.
+fn fill_loop(segs: &[Seg], first: usize, by_start: &HashMap<(i64, i64), Vec<usize>>, used: &mut [bool], path: &mut Path) -> bool {
+    let Some(start) = segs.get(first) else { return true };
+    path.move_to(start.from);
+    let mut at = first;
+    let mut closed = false;
+    while let Some(s) = segs.get(at) {
+        if let Some(u) = used.get_mut(at) {
+            *u = true;
+        }
+        push_seg(path, s);
+        if key(s.to) == key(start.from) {
+            closed = true;
+            break;
+        }
+        let next = by_start.get(&key(s.to)).and_then(|v| v.iter().copied().find(|&j| !used.get(j).copied().unwrap_or(true)));
+        match next {
+            Some(j) => at = j,
+            None => break,
+        }
+    }
+    path.close();
+    closed
 }
 
 /// The stroked edges of stroke style `style`, in drawing order.
@@ -215,5 +236,17 @@ mod tests {
         let st = stroke_path(&edges, 1);
         assert_eq!(st.anchors().len(), 6, "two runs of two segments each, plus their starts");
         assert!(fill_path(&edges, 7).is_empty());
+    }
+
+    #[test]
+    fn a_small_gap_in_an_outline_costs_only_the_gap() {
+        // A 10 px square whose left side stops 1 px short, listed from halfway round: traced from
+        // there it would close straight across the square, twice.
+        let edges = [Edge { fill_left: 0, fill_right: 1, stroke: 0, segs: parse("!200 200|0 200|0 20!0 0|200 0|200 200") }];
+        let (p, gaps) = fill_region(&edges, 1);
+        assert_eq!(gaps, 1, "one gap, bridged once");
+        for (x, y) in [(1.0, 1.5), (9.0, 1.0), (5.0, 5.0), (1.0, 9.0), (9.0, 9.0)] {
+            assert!(p.contains(Vec2::new(x, y), &anicraft_geom::Affine::IDENTITY, anicraft_geom::FillRule::EvenOdd), "({x}, {y}) is filled");
+        }
     }
 }
