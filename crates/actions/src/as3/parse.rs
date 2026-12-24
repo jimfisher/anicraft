@@ -96,6 +96,10 @@ pub enum S {
     Return(Option<Expr>),
     Block(Vec<Stmt>),
     Empty,
+    /// `with (clip) …` (ActionScript 1.0 and 2.0 only).
+    With(Expr, Vec<Stmt>),
+    /// `ifFrameLoaded (frame) …`, or a scene and a frame (ActionScript 1.0 and 2.0 only).
+    IfLoaded(Vec<Expr>, Vec<Stmt>),
     /// A statement the parser reads but lowering never runs, by its keyword (`for`, `while`,
     /// `switch`, …), with the statements inside it.
     Other(&'static str, Vec<Stmt>),
@@ -117,6 +121,8 @@ struct Parser<'a> {
     toks: &'a [Token],
     i: usize,
     depth: usize,
+    /// Reads ActionScript 1.0 and 2.0 (ADR 0148).
+    as2: bool,
 }
 
 type R<T> = Result<T, Problem>;
@@ -460,6 +466,23 @@ impl<'a> Parser<'a> {
                     self.end()?;
                     S::DoWhile(b, c)
                 }
+                "with" if self.as2 => {
+                    self.i += 1;
+                    let clip = self.paren("after `with`")?;
+                    S::With(clip, self.body()?)
+                }
+                "ifFrameLoaded" if self.as2 => {
+                    self.i += 1;
+                    let args = self.arguments()?;
+                    if !(1..=2).contains(&args.len()) {
+                        return Err(Problem::at(pos, "`ifFrameLoaded` takes a frame, or a scene and a frame"));
+                    }
+                    S::IfLoaded(args, self.body()?)
+                }
+                w @ ("on" | "onClipEvent") if self.as2 && matches!(self.tok_at(1), Tok::Punct("(")) => {
+                    return Err(Problem::at(pos, format!("`{w} (…)` belongs on a button or movie clip, not in a frame script")));
+                }
+                "tellTarget" if self.as2 => return Err(Problem::at(pos, "`tellTarget` isn't supported yet (`with` is)")),
                 "with" => {
                     self.i += 1;
                     self.skip_group()?;
@@ -632,6 +655,7 @@ impl<'a> Parser<'a> {
             let op = match self.tok() {
                 Tok::Punct(p) if ops.contains(p) => ops.iter().find(|o| *o == p).copied(),
                 Tok::Name(n) if ops.contains(&n.as_str()) => ops.iter().find(|o| **o == n.as_str()).copied(),
+                Tok::Name(n) if self.as2 => word_operator(n).filter(|(at, _)| *at == level).map(|(_, op)| op),
                 _ => None,
             };
             let Some(op) = op else { break Ok(lhs) };
@@ -676,6 +700,7 @@ impl<'a> Parser<'a> {
         let pos = self.pos();
         let op = match self.tok() {
             Tok::Punct(p @ ("!" | "~" | "-" | "+" | "++" | "--")) => Some(*p),
+            Tok::Name(n) if self.as2 && n == "not" => Some("!"),
             Tok::Name(n) if matches!(n.as_str(), "typeof" | "void" | "delete") => Some(match n.as_str() {
                 "typeof" => "typeof",
                 "void" => "void",
@@ -838,5 +863,26 @@ impl<'a> Parser<'a> {
 
 /// The statements of a script.
 pub fn parse(toks: &[Token]) -> Result<Vec<Stmt>, Problem> {
-    Parser { toks, i: 0, depth: 0 }.program()
+    Parser { toks, i: 0, depth: 0, as2: false }.program()
+}
+
+/// The statements of an ActionScript 1.0 or 2.0 script.
+pub fn parse_as2(toks: &[Token]) -> Result<Vec<Stmt>, Problem> {
+    Parser { toks, i: 0, depth: 0, as2: true }.program()
+}
+
+/// The older language's word operators: their level in [`Parser::binary`], and the operator.
+fn word_operator(w: &str) -> Option<(usize, &'static str)> {
+    Some(match w {
+        "or" => (0, "||"),
+        "and" => (1, "&&"),
+        "eq" => (5, "eq"),
+        "ne" => (5, "ne"),
+        "lt" => (6, "lt"),
+        "gt" => (6, "gt"),
+        "le" => (6, "le"),
+        "ge" => (6, "ge"),
+        "add" => (8, "add"),
+        _ => return None,
+    })
 }

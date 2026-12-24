@@ -27,9 +27,9 @@
 //! nesting depth, listeners and problems here; fuel, call depth and text length when it runs.
 
 pub mod ir;
-mod lex;
-mod lower;
-mod parse;
+pub(crate) mod lex;
+pub(crate) mod lower;
+pub(crate) mod parse;
 pub mod run;
 
 use ir::{Function, Ty};
@@ -119,6 +119,59 @@ pub struct Compiled {
     pub reads_of: Vec<Free>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub sets_of: Vec<String>,
+    /// The frames it asks `ifFrameLoaded` about. Only the link check needs them.
+    #[serde(skip)]
+    pub loaded: Vec<Loaded>,
+}
+
+/// A frame `ifFrameLoaded` names. Its block runs when the script's timeline or the main one has the
+/// frame, as the whole movie is there from the start; what a missing one gives isn't in the
+/// reference.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Loaded {
+    pub scene: Option<String>,
+    pub frame: FrameName,
+    pub pos: Pos,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum FrameName {
+    /// Counting from 1.
+    Number(f64),
+    Label(String),
+}
+
+/// What `ifFrameLoaded` can find in one scene, or on a movie clip's timeline.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct SceneFrames {
+    pub name: String,
+    pub frames: u32,
+    pub labels: BTreeSet<String>,
+}
+
+impl Loaded {
+    /// Whether a timeline of these scenes has the frame.
+    fn is_in(&self, scenes: &[SceneFrames]) -> bool {
+        let mut named = scenes.iter().filter(|s| self.scene.as_ref().is_none_or(|n| *n == s.name));
+        match &self.frame {
+            FrameName::Label(l) => named.any(|s| s.labels.contains(l)),
+            FrameName::Number(n) => n.fract() == 0.0 && *n >= 1.0 && *n <= named.map(|s| f64::from(s.frames)).sum(),
+        }
+    }
+
+    /// Why the script can't tell whether the frame is loaded, in a movie where it may be on any of
+    /// these timelines.
+    fn problem(&self, timelines: &[Vec<SceneFrames>]) -> Option<Problem> {
+        if timelines.iter().any(|t| self.is_in(t)) {
+            return None;
+        }
+        let message = match (&self.scene, &self.frame) {
+            (Some(n), _) if !timelines.iter().flatten().any(|s| s.name == *n) => format!("`ifFrameLoaded` asks for scene “{n}”, which isn't there"),
+            (_, FrameName::Number(n)) => format!("`ifFrameLoaded` asks for frame {n}, which isn't there"),
+            (_, FrameName::Label(l)) => format!("`ifFrameLoaded` asks for label “{l}”, which isn't there"),
+        };
+        Some(Problem::at(self.pos, message))
+    }
 }
 
 /// A timeline's declarations: every function and variable its frame scripts declare (the
@@ -131,6 +184,8 @@ pub struct Decls {
     /// Every variable some script of the movie sets, when a script here needs to know
     /// ([`Decls::with_movie`]).
     pub movie: Option<Arc<MovieVars>>,
+    /// This timeline's frames and the main one's, when a script here asks whether a frame is loaded.
+    pub timelines: Option<Vec<Vec<SceneFrames>>>,
 }
 
 /// The variables the movie's ActionScript 1.0 and 2.0 scripts set.
@@ -209,6 +264,9 @@ impl Decls {
             let unset = c.reads_of.iter().filter(|f| !m.all.contains(&f.name));
             out.extend(unset.map(|f| Problem::at(Pos { line: f.line, column: f.column }, format!("`{}` of another clip is read, but no frame script of the movie sets it", f.name))));
         }
+        if let Some(timelines) = &self.timelines {
+            out.extend(c.loaded.iter().filter_map(|l| l.problem(timelines)));
+        }
         for f in &c.functions {
             if self.functions.get(&f.name).is_some_and(|g| !Arc::ptr_eq(f, g) && **f != **g) {
                 out.push(Problem::at(Pos { line: f.line, column: 1 }, format!("`{}` is also declared on another frame of this timeline", f.name)));
@@ -236,4 +294,4 @@ pub fn compile(src: &str) -> Result<Compiled, Vec<Problem>> {
 }
 
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;

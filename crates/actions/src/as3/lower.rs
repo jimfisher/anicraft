@@ -145,6 +145,8 @@ impl<'a> Lower<'a> {
                 }
                 push(out, if matches!(s.kind, S::Break) { IS::Break } else { IS::Continue });
             }
+            S::With(..) => self.problem(s.pos, "`with` statements aren't supported yet"),
+            S::IfLoaded(..) => self.problem(s.pos, "`ifFrameLoaded` is only in ActionScript 1.0 and 2.0"),
             S::Other(w, _) => {
                 let what = match *w {
                     "for each" | "for in" => format!("`{w}` loops aren't supported yet (`for`, `while` and `do` are)"),
@@ -991,17 +993,17 @@ fn literal(e: &Expr) -> O<Value> {
     })
 }
 
-fn label_ok(s: &str) -> bool {
+pub(crate) fn label_ok(s: &str) -> bool {
     let n = s.chars().count();
     (1..=MAX_LABEL_CHARS).contains(&n) && !s.chars().any(char::is_control) && s.chars().any(|c| !c.is_whitespace())
 }
 
 /// Every `var` in a list of statements, into blocks and loops but not into functions.
-fn collect_vars<'a>(list: &'a [Stmt], out: &mut Vec<&'a VarDecl>) {
+pub(crate) fn collect_vars<'a>(list: &'a [Stmt], out: &mut Vec<&'a VarDecl>) {
     for s in list {
         match &s.kind {
             S::Var(_, l) => out.extend(l.iter()),
-            S::Block(b) | S::While(_, b) | S::DoWhile(b, _) | S::Other(_, b) => collect_vars(b, out),
+            S::Block(b) | S::While(_, b) | S::DoWhile(b, _) | S::With(_, b) | S::IfLoaded(_, b) | S::Other(_, b) => collect_vars(b, out),
             S::If(_, a, b) => {
                 collect_vars(a, out);
                 collect_vars(b, out);
@@ -1037,7 +1039,7 @@ fn declare<'a>(list: &'a [Stmt], funcs: &mut BTreeMap<&'a str, &'a Func>, proble
 }
 
 /// Counts statements (for "runs, N steps").
-fn count(list: &[IStmt]) -> usize {
+pub(crate) fn count(list: &[IStmt]) -> usize {
     list.iter()
         .map(|s| {
             1 + match &s.s {
@@ -1101,5 +1103,5 @@ pub(super) fn lower(prog: &[Stmt]) -> Result<Compiled, Vec<Problem>> {
         return Err(tidy(l.problems));
     }
     let steps = count(&body) + functions.iter().map(|f| count(&f.body)).sum::<usize>();
-    Ok(Compiled { body, inner: top.inner, functions, vars: l.vars.into_iter().collect(), free: l.free, notes: tidy(l.notes), steps, rules: ir::Rules::As3, reads_of: Vec::new(), sets_of: Vec::new() })
+    Ok(Compiled { body, inner: top.inner, functions, vars: l.vars.into_iter().collect(), free: l.free, notes: tidy(l.notes), steps, rules: ir::Rules::As3, reads_of: Vec::new(), sets_of: Vec::new(), loaded: Vec::new() })
 }

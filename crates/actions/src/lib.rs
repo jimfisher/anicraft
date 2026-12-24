@@ -15,6 +15,7 @@
 //! the engine (the app shows them 1-based).
 #![deny(clippy::unwrap_used, clippy::expect_used, clippy::panic, clippy::unimplemented, clippy::todo, clippy::unreachable)]
 
+pub mod as2;
 pub mod as3;
 
 use serde::{Deserialize, Serialize};

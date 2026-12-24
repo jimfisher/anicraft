@@ -22,18 +22,18 @@ fn err(src: &str) -> (u32, u32, String) {
 /// A movie in miniature: one timeline with its variables and functions, instances with
 /// properties, and a log of everything the script did.
 #[derive(Default)]
-struct Mock {
-    decls: Decls,
-    vars: BTreeMap<String, Value>,
-    props: BTreeMap<(String, &'static str), f64>,
-    log: Vec<String>,
-    rng: u32,
-    key: Option<f64>,
-    frame: u32,
+pub(crate) struct Mock {
+    pub decls: Decls,
+    pub vars: BTreeMap<String, Value>,
+    pub props: BTreeMap<(String, &'static str), f64>,
+    pub log: Vec<String>,
+    pub rng: u32,
+    pub key: Option<f64>,
+    pub frame: u32,
     /// Text fields' text, by name.
-    texts: BTreeMap<String, String>,
+    pub texts: BTreeMap<String, String>,
     /// Text fields' other members a script set (`maxChars`, `restrict`), by name.
-    members: BTreeMap<(String, &'static str), Value>,
+    pub members: BTreeMap<(String, &'static str), Value>,
 }
 
 impl World for Mock {

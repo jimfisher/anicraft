@@ -1,6 +1,6 @@
 # ADR 0148: Running ActionScript 1.0 and 2.0 from source
 
-* Status: proposed (2026-12-22). The script IR and its evaluator carry the older rules; the language isn't read yet.
+* Status: proposed (2026-12-22). The language is built; the players don't run it yet.
 * Relates to: ADR 0013 (ActionScript compatibility), ADR 0052 (small logic), ADR 0120 (binary
   `.fla` files), backlog P-031, #293. ADR 0143 (the script language is the document's, not merged yet)
   decides where the language is stored; this ADR works with or without it.
@@ -37,7 +37,7 @@ variables, `if`, clip properties and `Math.random`, and some ask the loader how 
      label it names, as the whole movie is there from the start (a preloader is often a clip that
      waits for the main timeline). A frame past the end, a label that isn't there, and a frame the
      script works out are refused with the reason: the reference doesn't say what they give.
-     `stopAllSounds` needs a statement of its own in the IR.
+     `stopAllSounds` is a statement of its own in the IR.
    * **Stage 2, small logic:** variables that need no `var`, `if`/`else`, loops, functions, `trace`,
      the `Math` that ADR 0052 has, `<>` and the word operators (`and`, `or`, `not`, `eq`, `add`),
      and `_x`, `_y`, `_xscale`, `_yscale`, `_alpha`, `_rotation`, `_visible`, `_name`, `_xmouse`,
@@ -48,12 +48,38 @@ variables, `if`, clip properties and `Math.random`, and some ask the loader how 
    set (`_alpha`, `_xscale` and `_yscale` are percentages). A bare name inside `with` looks in that
    clip first.
 
+## As built
+
+* `anicraft_actions::as2` shares `as3`'s lexer and parser, which reads the older forms (`with`,
+  `ifFrameLoaded`, the word operators) only when asked, so ActionScript 3.0 parses as before.
+* A percentage is read to a ten-thousandth of a percent, so a scale of 0.55 reads 55.
+* A bare variable or function inside `with` could be the clip's or the timeline's, which only the
+  running movie knows, so such a script doesn't run and says so. Properties, methods and instance
+  names there are the clip's.
+* A frame number `ifFrameLoaded` names may be anywhere in the movie, as all of it is loaded, not only
+  in the script's own scene. Inside `with` another clip it is refused.
+* `random(n)`, `int`, `Number`, `String`, `Boolean` and `newline` were added to stage 2.
+* **Player versions.** `as3::ir::Rules` holds what changed with version 7. Up to 6,
+  `undefined` is 0 in sums and nothing in text, text is true when it is a number other than 0, and
+  upper and lower case are one. When the version isn't known the rules are
+  those of 7, and names that differ only in case don't run. Instance names are always matched as written.
+* **Other clips' variables** (`_root.score`, `hero.speed`) are read and set. One that no frame script
+  of the movie sets is most likely set by a script that was left out, so reading it is a problem, not
+  `undefined`. Members that clips and text fields have had since Flash Player 6 (`text`, `enabled`,
+  `onRelease`) are refused: kept as variables they would do nothing.
+* Reading from a clip that isn't there gives `undefined`, with a line in Output, and the script goes on.
+* `getBytesLoaded()` and `getBytesTotal()` give one fixed number: the movie is wholly loaded, and there
+  is no `.swf` to measure. A script that shows a size in bytes shows a made-up one.
+* `_rotation` reads from -180 to 180, and `newline` is a carriage return, as documented.
+* Differences left: the player keeps `_alpha` in 0 to 100; a property set to no number stops the
+  script; functions are there before their frame is reached; numbers become text with up to 17 digits
+  where the older players gave 15; `Number("012")` is 12, where the reference says such text is octal.
+
 ## Open questions
 
-* **Names and upper and lower case.** Player versions up to 6 ignored case and later ones didn't. A
-  binary `.fla` names its publish version; what to do when nothing does isn't decided.
-* **`undefined` in sums and text** also changed with the player version. Until that is settled, a
-  script that reads a variable nothing sets should be reported rather than run.
+* **Hidden layers.** Flash published them, scripts included. AniCraft leaves hidden layers out of the
+  movie, so frame scripts there don't run (Output says so), which can stop an older movie working.
+* **What a property set to no number did** isn't in the documents read, so that still stops the script.
 * **Where scripts on instances live.** An instance holds typed event actions today, not source text.
   Keeping `on (…)` text needs a new field in the document, which both importers would fill. It is its
   own change, before stage 3: until then those scripts are left out on opening, and counted.
@@ -65,9 +91,18 @@ decision 3), networking, and a bytecode machine. ADR 0013's tier 3 is unchanged.
 
 ## Clean room
 
-The language is learned from ECMA-262 (3rd edition) and Adobe's published ActionScript references.
-Behaviour is checked against files the project or a consenting contributor made. No player's or
-decompiler's source is read.
+The first version was written from general knowledge of the language, then checked entry by entry
+against these public documents, which corrected the player versions, `newline`, `_rotation`, `int` and
+missing clips:
+
+* Adobe, *ActionScript 2.0 Language Reference* (Flash CS5 edition): global functions, constants, operators, statements and `MovieClip`.
+* Macromedia, *Learning ActionScript 2.0 in Flash* (Flash 8): "About case sensitivity", operator
+  precedence, and appendix D on earlier players.
+* ECMA-262, 3rd edition, for the conversions ActionScript shares with ECMAScript.
+
+Results were also compared with movies a contributor made and published: the compiled actions in their
+own `.swf` files, and those files played in a third-party player. No player's or decompiler's source
+was read.
 
 ## Consequences
 
