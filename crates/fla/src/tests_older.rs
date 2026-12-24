@@ -591,6 +591,12 @@ fn texts_of_every_version_read_with_their_run_link_and_field() {
         let t = texts(&doc);
         assert_eq!(t[0].text, "d\u{e9}j\u{e0} vu");
         assert!(t[0].field.is_none());
+        // Static text starts at its box's corner before Flash 8 (CS3's texts are Flash 8's kind,
+        // with a margin); a field keeps its margin inside its box.
+        let margin = if p.base < 4 { 0.0 } else { crate::text::GUTTER };
+        let at: Vec<_> = doc.scenes[0].timeline.layers[0].keyframes[0].elements.iter().map(|e| e.transform.translation()).collect();
+        assert_eq!(at[0], anicraft_geom::Vec2::new(margin, margin), "{:#04x}", p.contents);
+        assert!(at[1..].iter().all(|p| *p == anicraft_geom::Vec2::ZERO), "{at:?}");
         let run = &t[0].styled_runs()[0].style;
         assert_eq!((run.size, run.bold, run.url.as_str()), (24.0, true, "page.html"));
         if p.base < 4 {
