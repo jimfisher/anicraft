@@ -1,5 +1,5 @@
-//! AniCraft legacy Flash import (layer L2): the `.fla` container of Flash MX 2004 to
-//! CS4 and its record streams.
+//! AniCraft legacy Flash import (layer L2): the `.fla` container of Flash 4 to CS4 and its
+//! record streams.
 //!
 //! A `.fla` saved by any Flash before CS5 is an OLE2 **compound binary file** (Microsoft
 //! `[MS-CFB]`), unlike the zip packages Flash CS5 and Animate write (imported by `anicraft-xfl`,
@@ -16,9 +16,9 @@
 //! instances, tweens), [`shape`] the shape records' styles and straight and curved edges,
 //! [`text`] the `CPicText` records' static and dynamic text fields, [`library`] the folders,
 //! bitmaps and sounds `Contents` lists, and [`doc`] maps them into the AniCraft model the way the
-//! XFL importer maps Animate's (ADR 0120). What Flash MX 2004 and CS3 store
+//! XFL importer maps Animate's (ADR 0120). What the versions before Flash 8, and CS3, store
 //! differently is told apart by the private `layout` and read by `contents` (their `Contents`)
-//! and the record readers (ADR 0147).
+//! and the older branches of the record readers (ADR 0147).
 
 #![deny(clippy::unwrap_used, clippy::expect_used, clippy::panic, clippy::unimplemented, clippy::todo, clippy::unreachable)]
 

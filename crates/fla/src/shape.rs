@@ -48,7 +48,8 @@
 //! Files from before Flash 8 differ in the styles alone ([`Styles::Older`], ADR 0147): a gradient
 //! has no focal point and no four bytes after its stop count, and a stroke is its RGBA, its
 //! width and only the first four style bytes (dash and field), with no fill of its own. Those
-//! versions had no cap, join or miter settings: every line is round.
+//! versions had no cap, join or miter settings: every line is round. The body's version byte is
+//! `04` in Flash 4 (no cubic hints follow the edges) and `05` from Flash 5 on.
 //!
 //! Each edge record starts with a flag byte of four 2-bit fields, low to high: the pen
 //! move, the control point, the anchor, the style change. A point field says how its
@@ -117,6 +118,8 @@ pub struct ShapeRecord {
     pub edges: Vec<Edge>,
     /// What was drawn the nearest way AniCraft can, as report kinds.
     pub approximations: Vec<&'static str>,
+    /// Whether a list of cubic drawing hints follows the edges (not in Flash 4's body).
+    pub cubic_hints: bool,
     /// Where the record's edge list ended (the byte after its `00` terminator).
     pub end: usize,
 }
@@ -143,11 +146,16 @@ pub enum ShapeError {
 /// How a body stores its fill and stroke styles.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Styles {
-    /// Flash MX 2004.
+    /// Flash 4 to MX 2004.
     Older,
     /// Flash 8 on.
     Flash8,
 }
+
+/// A shape body's version bytes: Flash 4's, without cubic hints behind the edges, and every
+/// later one's.
+pub(crate) const BODY_FLASH4: u8 = 0x04;
+pub(crate) const BODY: u8 = 0x05;
 
 /// Bounded little-endian reads: every read past the end is [`ShapeError::Truncated`].
 struct Reader<'a> {
@@ -357,7 +365,8 @@ pub(crate) fn decode_counted(data: &[u8], at: usize, styles: Styles) -> (Result<
 
 fn decode_in(r: &mut Reader, layout: Styles) -> Result<ShapeRecord, ShapeError> {
     let matrix = r.matrix()?;
-    if r.u8()? != 0x05 {
+    let body = r.u8()?;
+    if body != BODY && !(body == BODY_FLASH4 && layout == Styles::Older) {
         return Err(ShapeError::NotShape);
     }
     let count = r.u32()? as usize;
@@ -418,7 +427,7 @@ fn decode_in(r: &mut Reader, layout: Styles) -> Result<ShapeRecord, ShapeError> 
     if edges.len() != count {
         return Err(ShapeError::Count);
     }
-    Ok(ShapeRecord { matrix, fills, strokes, stroke_kinds, edges, approximations, end: r.at })
+    Ok(ShapeRecord { matrix, fills, strokes, stroke_kinds, edges, approximations, cubic_hints: body == BODY, end: r.at })
 }
 
 /// The shape body behind an object whose class tag or name ends at `at`: the 15-byte

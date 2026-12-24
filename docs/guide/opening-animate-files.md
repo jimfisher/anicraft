@@ -140,10 +140,10 @@ again to see the text as designed.
 Once you save, the `.anicraft` document keeps the letter shapes, so it looks the same on
 computers without the font.
 
-## Flash MX 2004 to CS4 files
+## Flash 4 to CS4 files
 
-A `.fla` saved by **Flash MX 2004, 8, CS3 or CS4** uses an older, binary format. AniCraft
-opens it like any other Animate file, untitled, so saving asks for a new `.anicraft` name.
+A `.fla` saved by **Flash 4, 5, MX, MX 2004, 8, CS3 or CS4** uses an older, binary format. AniCraft opens it like
+any other Animate file, untitled, so saving asks for a new `.anicraft` name.
 
 * **What comes across**: scenes, layers and layer folders, keyframes and their timing, shapes
   with their curves, gradients and strokes (dashed and dotted ones with their pattern), groups,
@@ -155,10 +155,14 @@ opens it like any other Animate file, untitled, so saving asks for a new `.anicr
   ones are left out, and
   ragged, stipple and hatched strokes are drawn solid. An instance with filters also loses its blend mode and is
   drawn as Normal. The report names each of them.
+* **Actions from Flash 4 and 5** were often stored as a list of steps instead of a script. AniCraft
+  leaves them out and counts them in the report. Scripts from Flash MX on are kept.
+* **Accented letters** in files from before Flash MX 2004 are read as Western Windows text. A file
+  made on a Mac or in another language may show them wrong; its drawings aren't affected.
 
 ## Old, damaged and unusual files
 
-* A `.fla` saved by **Flash MX or earlier**, or by another version AniCraft doesn't read, can't be
+* A `.fla` saved by **Flash 3 or earlier**, or by another version AniCraft doesn't read, can't be
   opened yet. AniCraft says so, with the version number it found: open the file in a later Flash
   or in Animate and save it again, then open that copy.
 * A renamed `.fla` still opens; AniCraft recognises it by what is inside.

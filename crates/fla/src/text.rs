@@ -37,21 +37,24 @@
 //!
 //! A run stores at most 512 units: a longer run of one style is split into 512-unit pieces
 //! with byte-identical attribute blocks, which the decode merges back, as XFL shows them.
-//! Flash MX 2004's files (ADR 0147) have no u16 before the kind byte, and hold less:
+//! Files from before Flash 8 (ADR 0147) have no u16 before the kind byte, and older kinds hold
+//! less. Before MX 2004 characters, names and strings are 8-bit:
 //!
 //! ```text
+//! kind 05 (Flash 5)   block 05: … letterSpacing · link (CString) · trailer: none
+//! kind 09 (MX)        block 07: … letterSpacing · link · 3 bytes · target · trailer: CString · 8 bytes
 //! kind 0C (MX 2004)   block 0A: … letterSpacing · link · 4 bytes · target · trailer: … · CString · CString
 //! kind 0D (Flash 8)   block 0C: … letterSpacing · link · 4 bytes · target · 11 bytes (above) · … · 3 bytes
 //! ```
 //!
 //! The link was empty in every Flash 8 record of the corpus, where it read as a zero byte; MX
-//! 2004 files hold real ones. There the field flags read, against
+//! 2004 files hold real ones. In those versions the field flags read, against
 //! the text fields of the same documents' published SWFs: 0001 the viewer can type, 0002 read
 //! only (either one: a field, not static text), 0040 a border, 0080 not selectable.
 //!
 //! Strings in the header and trailer are MFC `CArchive` strings (read by `Reader::cstring` in `archive`).
 
-use crate::layout::{Layout, TEXT_FLASH8, TEXT_MX2004};
+use crate::layout::{ansi, Layout, TEXT_FLASH5, TEXT_FLASH8, TEXT_MX, TEXT_MX2004};
 use crate::report::Report;
 use anicraft_doc::{BaselineShift, CharStyle, ColorEffect, Element, ElementId, ElementKind, LineType, ParagraphStyle, Rgba, TextAlign, TextBlock, TextField, TextKind, TextRun};
 use anicraft_geom::{Affine, Path, Vec2};
@@ -150,8 +153,10 @@ impl RunStyle {
 }
 
 /// What a text kind's records hold, beyond what every kind does.
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 enum Version {
+    Flash5,
+    Mx,
     Mx2004,
     Flash8,
 }
@@ -159,6 +164,8 @@ enum Version {
 impl Version {
     fn of(kind: u8) -> Option<Version> {
         Some(match kind {
+            TEXT_FLASH5 => Version::Flash5,
+            TEXT_MX => Version::Mx,
             TEXT_MX2004 => Version::Mx2004,
             TEXT_FLASH8 => Version::Flash8,
             _ => return None,
@@ -167,6 +174,8 @@ impl Version {
     /// The first byte of its runs' attribute blocks.
     fn block(self) -> u8 {
         match self {
+            Version::Flash5 => 0x05,
+            Version::Mx => 0x07,
             Version::Mx2004 => 0x0A,
             Version::Flash8 => 0x0C,
         }
@@ -217,6 +226,8 @@ pub struct TextRecord {
 struct Reader<'a> {
     data: &'a [u8],
     at: usize,
+    /// Characters are UTF-16 units (Flash MX 2004 on), not bytes.
+    wide: bool,
 }
 
 impl<'a> Reader<'a> {
@@ -247,6 +258,10 @@ impl<'a> Reader<'a> {
     fn f32(&mut self) -> Result<f32, TextError> {
         Ok(f32::from_le_bytes(self.bytes()?))
     }
+    /// `n` characters as stored, in UTF-16 units.
+    fn chars(&mut self, n: usize) -> Result<Vec<u16>, TextError> {
+        if self.wide { self.units(n) } else { Ok(ansi(self.take(n)?).encode_utf16().collect()) }
+    }
     /// `n` UTF-16LE units.
     fn units(&mut self, n: usize) -> Result<Vec<u16>, TextError> {
         let bytes = self.take(n.checked_mul(2).ok_or(TextError::TooLarge)?)?;
@@ -261,18 +276,19 @@ impl<'a> Reader<'a> {
         }
         Ok(Affine { m })
     }
-    /// A run's string: a bare u8 length, then UTF-16LE units.
+    /// A run's string: a bare u8 length, then its characters. Some MX files count a closing NUL.
     fn bare_string(&mut self) -> Result<String, TextError> {
         let n = self.u8()? as usize;
-        Ok(String::from_utf16_lossy(&self.units(n)?))
+        let units = self.chars(n)?;
+        Ok(String::from_utf16_lossy(units.strip_suffix(&[0]).unwrap_or(&units)))
     }
     /// An MFC `CArchive` string: a u8 length; `FF` escapes to a u16 length, and `FFFF` to a
     /// u32 one. A u16 of `FFFE` marks the string as UTF-16 and its length follows again, so
     /// the corpus's strings read `FF FE FF <u8>` and, from 255 units, `FF FE FF FF <u16>`.
-    /// Unmarked strings are 8-bit (read as Latin-1).
+    /// Unmarked strings are 8-bit (read as Windows-1252).
     fn cstring(&mut self) -> Result<String, TextError> {
         let (wide, len) = self.cstring_head()?;
-        Ok(if wide { String::from_utf16_lossy(&self.units(len)?) } else { self.take(len)?.iter().map(|&b| b as char).collect() })
+        Ok(if wide { String::from_utf16_lossy(&self.units(len)?) } else { ansi(self.take(len)?) })
     }
     /// A `CArchive` string's head: whether it is UTF-16, and its length in characters.
     fn cstring_head(&mut self) -> Result<(bool, usize), TextError> {
@@ -306,7 +322,7 @@ impl<'a> Reader<'a> {
 /// the offset after it. Other records carry such strings too (a component instance's
 /// metadata XML), so the object walker can skip them whole.
 pub fn cstring(data: &[u8], at: usize) -> Result<(String, usize), TextError> {
-    let mut r = Reader { data, at };
+    let mut r = Reader { data, at, wide: true };
     let s = r.cstring()?;
     Ok((s, r.at))
 }
@@ -314,7 +330,7 @@ pub fn cstring(data: &[u8], at: usize) -> Result<(String, usize), TextError> {
 /// Where the `CArchive` string at `at` ends, read from its head alone: nothing is decoded, so
 /// a scan can step over a string, or refuse a long one, without paying for its characters.
 pub fn cstring_end(data: &[u8], at: usize) -> Result<usize, TextError> {
-    let mut r = Reader { data, at };
+    let mut r = Reader { data, at, wide: true };
     let (wide, len) = r.cstring_head()?;
     r.take(if wide { len.checked_mul(2).ok_or(TextError::TooLarge)? } else { len })?;
     Ok(r.at)
@@ -331,6 +347,7 @@ fn px(twips: i16) -> f32 {
 }
 
 /// The end of an attribute block, after its letter spacing.
+#[derive(Default)]
 struct Link {
     url: String,
     target: String,
@@ -342,18 +359,21 @@ struct Link {
 
 /// An attribute block's link, and the font rendering behind it.
 fn link(r: &mut Reader, version: Version) -> Result<Link, TextError> {
+    if version == Version::Flash5 {
+        return Ok(Link { url: r.cstring()?, ..Link::default() });
+    }
     let url = r.bare_string()?;
-    let fixed: [u8; 4] = r.bytes()?;
+    let fixed = r.take(if version == Version::Mx { 3 } else { 4 })?;
+    // MX and MX 2004 keep a byte here that differs between runs, with nothing seen to follow it.
+    let mut unknown = version == Version::Flash8 && fixed.iter().any(|b| *b != 0);
     let target = r.bare_string()?;
     if version != Version::Flash8 {
-        // MX 2004 keeps a byte in `fixed` that differs between runs, with nothing seen to follow it.
-        return Ok(Link { url, target, standard_rendering: false, thickness: 0.0, unknown: false });
+        return Ok(Link { url, target, unknown, ..Link::default() });
     }
     let [_aa_mode, rendering] = r.bytes::<2>()?; // the first is 02 throughout the corpus
     let thickness = r.f32()?;
     r.f32()?; // zero throughout the corpus (the anti-alias sharpness?)
-    let end_zero = r.u8()?;
-    let unknown = fixed != [0; 4] || end_zero != 0;
+    unknown |= r.u8()? != 0;
     Ok(Link { url, target, standard_rendering: rendering == 0, thickness: if thickness.is_finite() { thickness } else { 0.0 }, unknown })
 }
 
@@ -429,7 +449,7 @@ pub fn decode(data: &[u8], at: usize) -> Result<TextRecord, TextError> {
 /// [`decode`], and how many bytes it read, whether it decoded or not: what the object walker
 /// charges a trial against its stream's work budget.
 pub(crate) fn decode_counted(data: &[u8], at: usize, layout: Layout) -> (Result<TextRecord, TextError>, usize) {
-    let mut r = Reader { data, at };
+    let mut r = Reader { data, at, wide: layout.wide() };
     let record = decode_in(&mut r, at, layout);
     (record, r.at.saturating_sub(at))
 }
@@ -442,6 +462,7 @@ fn head(r: &mut Reader, layout: Layout) -> Result<(u8, Version), TextError> {
     let version = Version::of(r.u8()?).ok_or(TextError::NotText)?;
     // Each base version has its own text kinds.
     let fits = match version {
+        Version::Flash5 | Version::Mx => layout.base() == 1,
         Version::Mx2004 => layout.base() == 2,
         Version::Flash8 => layout.has_word(),
     };
@@ -450,11 +471,16 @@ fn head(r: &mut Reader, layout: Layout) -> Result<(u8, Version), TextError> {
 
 /// A record's trailer: CStrings around fixed bytes, empty or zero in the corpus.
 fn trailer(r: &mut Reader, version: Version, approximations: &mut Vec<&'static str>) -> Result<(), TextError> {
-    let mut named = !r.cstring()?.is_empty();
-    let mut set = r.bytes::<8>()? != [0; 8];
-    named |= !r.cstring()?.is_empty();
-    named |= !r.cstring()?.is_empty();
-    if version == Version::Flash8 {
+    let (mut named, mut set) = (false, false);
+    if version >= Version::Mx {
+        named |= !r.cstring()?.is_empty();
+        set |= r.bytes::<8>()? != [0; 8];
+    }
+    if version >= Version::Mx2004 {
+        named |= !r.cstring()?.is_empty();
+        named |= !r.cstring()?.is_empty();
+    }
+    if version >= Version::Flash8 {
         set |= r.bytes::<3>()? != [0; 3];
     }
     if named {
@@ -524,7 +550,7 @@ fn decode_in(r: &mut Reader, at: usize, layout: Layout) -> Result<TextRecord, Te
                 return Err(TextError::TooLarge);
             }
             let (style, raw) = block(r, version, &mut approximations)?;
-            let units = r.units(n)?;
+            let units = r.chars(n)?;
             match merged.last_mut() {
                 Some(last) if !last.0.is_empty() && last.0.len() % CHUNK == 0 && last.2 == raw => last.0.extend(units),
                 _ => merged.push((units, style, raw)),

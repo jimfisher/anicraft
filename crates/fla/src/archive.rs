@@ -60,18 +60,21 @@
 //! numbers that can't be counted. Nothing here panics or reads past the end; a stream that
 //! doesn't make sense is refused as a whole.
 //!
-//! The layout above is Flash 8's. Streams of Flash MX 2004 and of CS3 differ in their version
-//! bytes and a few fields: [`crate::layout`] tells them apart, and the frame fields differ like
-//! this (ADR 0147):
+//! The layout above is Flash 8's. Streams of Flash 4 to MX 2004 and of CS3 differ in their
+//! version bytes and a few fields: [`crate::layout`] tells them apart, [`older`] reads what only
+//! they hold, and the frame fields differ like this (ADR 0147):
 //!
 //! ```text
-//! first byte   17 (MX 2004), 18 (8), 1A (CS3)
-//! the end      3 × u32 in 17; as 18 in 1A
-//! no u16 before the kind byte in MX 2004
-//! the actions  a u32 version first; version 5 (CS3) holds 4 more bytes before the script
+//! first byte 12 (Flash 4), 15 (5), 16 (MX), 17 (MX 2004), 18 (8), 1A (CS3)
+//! no u16 before the kind byte, and 8-bit strings, in the layouts `Layout` says
+//! from the actions on   12: 9 bytes, the end
+//!                       15: as 18, ending in 2 × u32; 16 and 17: in 3 × u32; 1A: as 18
+//! bitmap                no last byte in Flash 4 to MX
 //! ```
 
-use crate::layout::{Layout, Record, INSTANCE_FLASH8};
+mod older;
+
+use crate::layout::{Layout, Record, INSTANCE_FLASH8, INSTANCE_MX};
 use crate::shape::{self, ShapeRecord};
 use crate::text::TextRecord;
 use anicraft_geom::Affine;
@@ -97,10 +100,12 @@ const MAX_REF_RUN: usize = 64;
 /// The base point of a page, layer or frame: none.
 const NO_POINT: [u8; 8] = [0x00, 0x00, 0x00, 0x80, 0x00, 0x00, 0x00, 0x80];
 
-/// The first keyframe version with five closing numbers (Flash 8).
+/// A keyframe's own version byte in Flash 4, whose fields end soon after its actions; the
+/// first with five closing numbers (Flash 8); and Flash 5's, with two.
+const TAIL_FLASH4: u8 = 0x12;
+const TAIL_FLASH5: u8 = 0x15;
+const TAIL_MX: u8 = 0x16;
 const TAIL_FLASH8: u8 = 0x18;
-/// CS3's action block version.
-const ACTIONS_CS3: u32 = 5;
 /// A frame's sound out point when none is set (the sound plays to its end).
 pub const NO_OUT_POINT: u32 = 0x3FFF_FFFF;
 /// The first byte of a button instance's own settings, and of a movie clip's.
@@ -169,6 +174,8 @@ pub struct FrameRec {
     pub hints: Vec<HintRec>,
     /// The frame script, as written (empty: none).
     pub script: String,
+    /// Actions stored as a list in place of a script (Flash 4 and 5), left out.
+    pub actions: usize,
     /// The keyframe's objects, bottom first, as nodes.
     pub elements: Vec<usize>,
 }
@@ -212,6 +219,8 @@ pub struct InstanceRec {
     pub filters: u8,
     /// A button's handler or a movie clip's clip-event script, as written (empty: none).
     pub script: String,
+    /// Actions stored as a list in place of a script (Flash 5), left out.
+    pub actions: usize,
     /// A button's track-as-menu byte (a hypothesis: 0 throughout the corpus).
     pub track_as_menu: bool,
     /// The record's tail (a movie clip's component settings, filters) was skipped.
@@ -400,8 +409,16 @@ impl<'a> Parser<'a> {
         let n = n as usize;
         if n > MAX_LIST { Err(Bad) } else { Ok(n) }
     }
-    /// `FF FE FF`, a u8 length (`FF`: a u16 follows; `FFFF`: a u32), UTF-16 units.
+    /// `FF FE FF`, a u8 length (`FF`: a u16 follows; `FFFF`: a u32), UTF-16 units; before
+    /// Flash MX 2004 the length and 8-bit characters alone.
     fn string(&mut self) -> R<String> {
+        if !self.layout.is_none_or(Layout::wide) {
+            let end = crate::text::cstring_end(self.d, self.at).map_err(|_| Bad)?;
+            self.charge(end.saturating_sub(self.at))?;
+            let (s, end) = crate::text::cstring(self.d, self.at).map_err(|_| Bad)?;
+            self.at = end;
+            return Ok(s);
+        }
         if self.take(3)? != [0xFF, 0xFE, 0xFF] {
             return Err(Bad);
         }
@@ -668,8 +685,8 @@ impl<'a> Parser<'a> {
     /// Whether the children of a parent of class `record` end at `i`: `00 00`, then a base with
     /// no point and the parent's kind, then the start of what that kind holds next. A group's
     /// point may have been moved: its own artwork must then decode, and the list of cubic hints
-    /// after it must fit. That is charged for, and when it costs more than is left the budget is
-    /// spent, so the scan this is asked from stops.
+    /// after it (Flash 4 has none) must fit. That is charged for, and when it costs more than is
+    /// left the budget is spent, so the scan this is asked from stops.
     fn parent_end_at(&mut self, i: usize, record: Record) -> bool {
         let Some(layout) = self.layout else { return false };
         let d = self.d;
@@ -685,8 +702,16 @@ impl<'a> Parser<'a> {
             return false;
         }
         let holds = match record {
-            Record::Shape | Record::Frame => at(kind + 25) == Some(0x05),
-            Record::Layer => at(kind + 1) == Some(0xFF) && at(kind + 2) == Some(0xFE) && at(kind + 3) == Some(0xFF),
+            Record::Shape | Record::Frame => match layout.shape_styles() {
+                shape::Styles::Flash8 => at(kind + 25) == Some(shape::BODY),
+                shape::Styles::Older => matches!(at(kind + 25), Some(shape::BODY | shape::BODY_FLASH4)),
+            },
+            Record::Layer if layout.wide() => at(kind + 1) == Some(0xFF) && at(kind + 2) == Some(0xFE) && at(kind + 3) == Some(0xFF),
+            // An 8-bit name: whatever its length, no control characters.
+            Record::Layer => i.checked_add(kind + 1).is_some_and(|s| {
+                let name = d.get(s).and_then(|&n| d.get(s + 1..s + 1 + usize::from(n)));
+                name.is_some_and(|name| name.iter().all(|&b| b >= 0x20))
+            }),
             _ => true,
         };
         if !holds || !moved {
@@ -699,6 +724,9 @@ impl<'a> Parser<'a> {
             return false;
         }
         let Ok(record) = decoded else { return false };
+        if !record.cubic_hints {
+            return true;
+        }
         let hints = record.end.checked_add(4).and_then(|to| d.get(record.end..to)?.first_chunk().map(|n| (to, u32::from_le_bytes(*n) as usize)));
         hints.is_some_and(|(from, n)| n <= shape::MAX_EDGES && n.saturating_mul(32) <= d.len() - from)
     }
@@ -805,6 +833,9 @@ impl<'a> Parser<'a> {
         self.charge(read).map_err(|_| shape::ShapeError::TooLarge)?;
         let record = record?;
         self.at = record.end;
+        if !record.cubic_hints {
+            return Ok(record);
+        }
         let n = self.u32().map_err(|_| shape::ShapeError::Truncated)? as usize;
         if n > shape::MAX_EDGES {
             return Err(shape::ShapeError::TooLarge);
@@ -821,10 +852,9 @@ impl<'a> Parser<'a> {
         let color = self.arr::<4>()?;
         let outline = self.u32()? != 0;
         self.skip(4)?;
-        let kind = self.u8()?;
-        let parent = self.obj(None)?;
-        self.skip(2)?;
-        Ok(Node::Layer(LayerRec { name, current: current != 0, hidden: hidden != 0, locked: locked != 0, outline, color, kind, parent, frames: base.children }))
+        let mut rec = LayerRec { name, current: current != 0, hidden: hidden != 0, locked: locked != 0, outline, color, kind: 0, parent: None, frames: base.children };
+        self.layer_place(base.kind, &mut rec)?;
+        Ok(Node::Layer(rec))
     }
 
     fn frame(&mut self) -> R<Node> {
@@ -839,7 +869,7 @@ impl<'a> Parser<'a> {
                 (None, Some(why))
             }
         };
-        let mut f = self.frame_tail()?;
+        let mut f = self.frame_tail(true)?;
         f.raw = raw;
         f.raw_error = raw_error;
         f.elements = base.children;
@@ -859,7 +889,7 @@ impl<'a> Parser<'a> {
             self.trials += 1;
             let snap = self.snap();
             self.at = i;
-            let ok = self.frame_tail().is_ok() && self.continues_at(self.at, Some(Record::Layer));
+            let ok = self.frame_tail(false).is_ok() && self.continues_at(self.at, Some(Record::Layer));
             self.restore(snap);
             if ok {
                 self.at = i;
@@ -870,7 +900,9 @@ impl<'a> Parser<'a> {
         Err(Bad)
     }
 
-    fn frame_tail(&mut self) -> R<FrameRec> {
+    /// A keyframe's own fields. With `recover`, an older keyframe whose actions don't decode
+    /// keeps what came before them.
+    fn frame_tail(&mut self, recover: bool) -> R<FrameRec> {
         let version = self.u8()?;
         if !self.layout.is_some_and(|l| l.frame_tails().contains(&version)) {
             return Err(Bad);
@@ -893,7 +925,23 @@ impl<'a> Parser<'a> {
         self.skip(2)?; // the sound's zoom in the editor
         let label = self.string()?;
         let mut f = FrameRec { duration, tween, tween_flags, ease, sound, envelope, loops, sync, in_point, out_point, label, ..FrameRec::default() };
-        f.script = self.script()?;
+        let before_actions = self.snap();
+        let actions = match self.actions() {
+            Ok(a) => a,
+            Err(Bad) if recover && version <= TAIL_MX => {
+                self.restore(before_actions);
+                self.resync(Some(Record::Layer))?;
+                f.actions = 1;
+                return Ok(f);
+            }
+            Err(Bad) => return Err(Bad),
+        };
+        f.script = actions.script;
+        f.actions = actions.listed;
+        if version == TAIL_FLASH4 {
+            self.skip(9)?;
+            return Ok(f);
+        }
         self.skip(8)?;
         f.label_kind = self.u32()?;
         self.obj(None)?; // the shape tween's cache
@@ -903,19 +951,11 @@ impl<'a> Parser<'a> {
         }
         self.string()?;
         if version < TAIL_FLASH8 {
-            self.skip(12)?;
+            self.skip(if version == TAIL_FLASH5 { 8 } else { 12 })?;
             return Ok(f);
         }
         f.eases = self.eases()?;
         Ok(f)
-    }
-
-    /// An action block's script, on a keyframe or an instance alike: u32 version (4 MX 2004 and 8,
-    /// 5 CS3), 12 bytes, 4 more in version 5, the script.
-    fn script(&mut self) -> R<String> {
-        let version = self.u32()?;
-        self.skip(if version == ACTIONS_CS3 { 16 } else { 12 })?;
-        self.string()
     }
 
     /// The five numbers that close a keyframe from Flash 8 on, and the custom ease curves the
@@ -997,7 +1037,9 @@ impl<'a> Parser<'a> {
             }
             let matrix = self.matrix()?;
             let item = self.u16()?;
-            self.skip(1)?; // 0 throughout the corpus
+            if self.layout.is_some_and(Layout::wide) {
+                self.skip(1)?; // 0 throughout the corpus; not there before MX 2004
+            }
             Ok(BitmapRec { matrix, item })
         })();
         match decoded {
@@ -1043,9 +1085,19 @@ impl<'a> Parser<'a> {
             blend: 1,
             filters: 0,
             script: String::new(),
+            actions: 0,
             track_as_menu: false,
             extras_skipped: false,
         };
+        if base.kind <= INSTANCE_MX {
+            let snap = self.snap();
+            let common_name = rec.name.clone();
+            if self.older_instance_end(base.kind, &mut rec).is_err() || !self.continues_at(self.at, parent) {
+                self.restore(snap);
+                self.forget_extras(&mut rec, common_name, parent)?;
+            }
+            return Ok(Node::Instance(Box::new(rec)));
+        }
         self.persistent_data()?;
         self.skip(1)?;
         if base.kind >= INSTANCE_FLASH8 {
@@ -1075,6 +1127,7 @@ impl<'a> Parser<'a> {
     /// Settings in a layout not seen: skipped whole, what they had put on `rec` too.
     fn forget_extras(&mut self, rec: &mut InstanceRec, name: String, parent: Option<Record>) -> R<()> {
         rec.script.clear();
+        rec.actions = 0;
         rec.track_as_menu = false;
         rec.name = name;
         self.resync(parent)?;
@@ -1109,7 +1162,9 @@ impl<'a> Parser<'a> {
             if self.u8()? != want {
                 return Err(Bad);
             }
-            rec.script = self.script()?;
+            let actions = self.actions()?;
+            rec.script = actions.script;
+            rec.actions = actions.listed;
             if rec.class == InstanceClass::Button {
                 rec.track_as_menu = self.u8()? != 0;
             }

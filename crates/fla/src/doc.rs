@@ -1,7 +1,7 @@
 //! A legacy document into the AniCraft model: scenes, layers, keyframes and their artwork,
 //! symbol instances, tweens and the library (ADR 0120).
 //!
-//! Other versions' `Contents` (Flash MX 2004 and CS3) is read by [`crate::contents`] into the
+//! Other versions' `Contents` (Flash 4 to MX 2004, and CS3) is read by [`crate::contents`] into the
 //! same lists (ADR 0147).
 //!
 //! Observed format (Flash 8–CS4 era; see ADR 0120 and the corpus notes): the `Contents`
@@ -516,6 +516,9 @@ fn keyframe(graph: &Graph, frame: &archive::FrameRec, start: u32, duration: u32,
     if !frame.script.trim().is_empty() {
         k.script = frame_script(&frame.script, ctx);
     }
+    if frame.actions != 0 {
+        ctx.report.skip("frame actions stored as a list, from Flash 5 and earlier (left out)");
+    }
     if frame.sound != 0 {
         k.sound = frame_sound(frame, ctx);
     }
@@ -858,7 +861,7 @@ fn instance(inst: &archive::InstanceRec, ctx: &mut Ctx) -> Option<Element> {
     }
     // Older documents put handlers (`on (release) { … }`) on instances; only frame scripts
     // have a place yet (as in the XFL importer).
-    if !inst.script.trim().is_empty() {
+    if !inst.script.trim().is_empty() || inst.actions != 0 {
         ctx.report.skip("scripts on instances (left out; frame scripts are kept)");
     }
     let m = inst.matrix;
