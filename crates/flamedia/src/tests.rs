@@ -88,6 +88,31 @@ fn padded_rows_skip_their_padding_and_short_rows_are_refused() {
     assert_eq!(decode_bitmap(&payload(3, 2, 8, true, &ARGB[..16], 2048)), Err(DatError::BadSize));
 }
 
+/// A 3 × 2 image of palette indices, each row padded to 4 bytes: red, green, red; then an index
+/// the palette doesn't have, green, green.
+fn indexed(palette: &[[u8; 4]]) -> Vec<u8> {
+    let base = payload(3, 2, 4, false, &[0, 1, 0, 9, 7, 1, 1, 9], 2048);
+    let mut out = base[..25].to_vec();
+    out[1] = FORMAT_INDEXED8;
+    out.extend_from_slice(&(palette.len() as u16).to_le_bytes());
+    out.extend(palette.iter().flatten());
+    out.extend_from_slice(&base[25..]);
+    out
+}
+
+#[test]
+fn palette_indices_take_their_colours_and_a_missing_one_draws_nothing() {
+    let data = indexed(&[[255, 255, 0, 0], [255, 0, 255, 0]]);
+    let b = decode_bitmap(&data).unwrap();
+    let (red, green) = ([255, 0, 0, 255], [0, 255, 0, 255]);
+    assert_eq!((b.width, b.height), (3, 2));
+    assert_eq!(b.rgba, [red, green, red, [0; 4], green, green].concat());
+    for cut in 0..data.len() {
+        assert!(decode_bitmap(&data[..cut]).is_err(), "cut at {cut}");
+    }
+    assert!(matches!(decode_bitmap(&indexed(&[[0; 4]; 257])), Err(DatError::Damaged(_))));
+}
+
 #[test]
 fn without_alpha_every_pixel_is_opaque() {
     let b = decode_bitmap(&payload(3, 2, 12, false, &ARGB, 2048)).unwrap();
@@ -156,7 +181,7 @@ fn unobserved_variants_are_refused_not_guessed() {
         decode_bitmap(&d)
     };
     assert_eq!(with(0, 4), Err(DatError::NotBitmap));
-    assert!(matches!(with(1, 3), Err(DatError::Unsupported(s)) if s.contains("format 3")));
+    assert!(matches!(with(1, 4), Err(DatError::Unsupported(s)) if s.contains("format 4")));
     assert!(matches!(with(25, 0), Err(DatError::Unsupported(s)) if s.contains("uncompressed")));
     assert!(matches!(with(24, 2), Err(DatError::Unsupported(_))));
     // PNG and JPEG data are not this format (their own readers take them).

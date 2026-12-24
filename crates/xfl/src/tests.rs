@@ -379,12 +379,12 @@ fn bitmaps_come_across_when_their_image_is_png_or_jpeg() {
         // A .fla may hold only the data file; a PNG or JPEG there is used as it is.
         ("bin/M 2 2.dat".to_string(), png_2x1()),
         // Animate's own layout in a pixel format not yet seen: reported, not guessed.
-        ("bin/M 3 3.dat".to_string(), [3u8, 3].into_iter().chain([0u8; 24]).collect()),
+        ("bin/M 3 3.dat".to_string(), [3u8, 4].into_iter().chain([0u8; 24]).collect()),
     ]);
     let read = |p: &str| -> Result<Option<Vec<u8>>, XflError> { Ok(files.get(p).cloned()) };
     let (doc, report) = import_with(&read).unwrap();
     assert_eq!(doc.bitmaps.iter().map(|b| (b.name.as_str(), b.width, b.height)).collect::<Vec<_>>(), [("photo.png", 2, 1), ("packed.png", 2, 1)]);
-    assert_eq!(report.names.get("bitmaps in Animate's own format AniCraft can't decode"), Some(&vec!["private.jpg: bitmap pixel format 3, which AniCraft doesn't read yet".to_string()]));
+    assert_eq!(report.names.get("bitmaps in Animate's own format AniCraft can't decode"), Some(&vec!["private.jpg: bitmap pixel format 4, which AniCraft doesn't read yet".to_string()]));
     assert_eq!(report.skipped.get("missing bitmap files"), Some(&1));
     assert_eq!(report.skipped.get("instances of missing bitmaps"), Some(&1));
     assert_eq!(report.skipped.get("bitmap fills of missing bitmaps"), Some(&1));
