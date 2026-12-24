@@ -34,7 +34,7 @@ pub mod run;
 
 use ir::{Function, Ty};
 use serde::{Deserialize, Serialize};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
 /// Longest script that runs, in bytes (far more than frame scripts written by hand).
@@ -111,6 +111,14 @@ pub struct Compiled {
     pub notes: Vec<Problem>,
     /// Statements it holds, functions included (for "runs, N steps").
     pub steps: usize,
+    /// Whose rules it runs by.
+    #[serde(default, skip_serializing_if = "ir::Rules::is_as3")]
+    pub rules: ir::Rules,
+    /// Variables of other timelines it reads (`_root.score`), and the names of those it sets.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub reads_of: Vec<Free>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub sets_of: Vec<String>,
 }
 
 /// A timeline's declarations: every function and variable its frame scripts declare (the
@@ -120,9 +128,51 @@ pub struct Compiled {
 pub struct Decls {
     pub functions: BTreeMap<String, Arc<Function>>,
     pub vars: BTreeMap<String, Ty>,
+    /// Every variable some script of the movie sets, when a script here needs to know
+    /// ([`Decls::with_movie`]).
+    pub movie: Option<Arc<MovieVars>>,
+}
+
+/// The variables the movie's ActionScript 1.0 and 2.0 scripts set.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct MovieVars {
+    /// On any timeline.
+    pub all: BTreeSet<String>,
+    /// From another timeline (`_root.score = 1`), so on one that may not set them itself.
+    pub from_outside: BTreeSet<String>,
+    /// The functions its timelines have.
+    pub functions: BTreeSet<String>,
+}
+
+impl MovieVars {
+    pub fn build<'a>(scripts: impl IntoIterator<Item = &'a Compiled>) -> MovieVars {
+        let mut m = MovieVars::default();
+        for c in scripts.into_iter().filter(|c| !c.rules.is_as3()) {
+            m.all.extend(c.vars.iter().map(|(n, _)| n.clone()));
+            m.all.extend(c.sets_of.iter().cloned());
+            m.from_outside.extend(c.sets_of.iter().cloned());
+            m.functions.extend(c.functions.iter().map(|f| f.name.clone()));
+        }
+        m
+    }
 }
 
 impl Decls {
+    /// Whether `c` names a variable these declarations don't settle: the movie's other
+    /// timelines may.
+    pub fn asks_movie(&self, c: &Compiled) -> bool {
+        !c.rules.is_as3() && (!c.reads_of.is_empty() || c.free.iter().any(|f| !f.call && !self.vars.contains_key(&f.name)))
+    }
+
+    /// With the whole movie's variables: those set from other timelines are this one's too.
+    pub fn with_movie(mut self, movie: Arc<MovieVars>) -> Decls {
+        for n in &movie.from_outside {
+            self.vars.entry(n.clone()).or_insert(Ty::Any);
+        }
+        self.movie = Some(movie);
+        self
+    }
+
     /// From the timeline's compiled scripts, in frame order (top layer first within a frame).
     pub fn build<'a>(scripts: impl IntoIterator<Item = &'a Compiled>) -> Decls {
         let mut d = Decls::default();
@@ -149,10 +199,15 @@ impl Decls {
                     (true, true) => format!("`{}` is a variable, not a function", f.name),
                     (false, true) => format!("`{}` is a function; call it, as in `{}()`", f.name, f.name),
                     (true, false) => format!("`{}` isn't a function of this timeline (declare it in one of its frame scripts)", f.name),
+                    (false, false) if !c.rules.is_as3() => format!("`{}` is read, but no script of this timeline sets it", f.name),
                     (false, false) => format!("`{}` isn't a variable of this timeline (declare it with `var` in one of its frame scripts)", f.name),
                 };
                 out.push(Problem::at(pos, msg));
             }
+        }
+        if let Some(m) = &self.movie {
+            let unset = c.reads_of.iter().filter(|f| !m.all.contains(&f.name));
+            out.extend(unset.map(|f| Problem::at(Pos { line: f.line, column: f.column }, format!("`{}` of another clip is read, but no frame script of the movie sets it", f.name))));
         }
         for f in &c.functions {
             if self.functions.get(&f.name).is_some_and(|g| !Arc::ptr_eq(f, g) && **f != **g) {

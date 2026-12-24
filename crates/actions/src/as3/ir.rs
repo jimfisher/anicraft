@@ -13,6 +13,55 @@ use crate::{FrameRef, Property, Target};
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use std::sync::Arc;
 
+/// Whose rules a script runs by, where the languages (and the player versions the older ones
+/// were published for) differ; ADR 0148.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Rules {
+    #[default]
+    As3,
+    /// ActionScript 1.0 and 2.0 published for Flash Player 7 or later.
+    Flash7,
+    /// The same for Flash Player 6 or earlier: `undefined` is 0 in sums and nothing in text, and
+    /// text counts as true when it is a number other than 0.
+    Flash6,
+}
+
+impl Rules {
+    pub fn is_as3(&self) -> bool {
+        *self == Rules::As3
+    }
+    /// ToNumber.
+    pub fn number(self, v: &Value) -> f64 {
+        match v {
+            Value::Undefined if self == Rules::Flash6 => 0.0,
+            _ => v.number(),
+        }
+    }
+    /// ToString.
+    pub fn text(self, v: &Value) -> String {
+        match v {
+            Value::Undefined if self == Rules::Flash6 => String::new(),
+            _ => v.text(),
+        }
+    }
+    /// ToBoolean.
+    pub fn truthy(self, v: &Value) -> bool {
+        match v {
+            Value::Str(s) if self == Rules::Flash6 => Value::Num(string_number(s)).truthy(),
+            _ => v.truthy(),
+        }
+    }
+    /// `v` as type `t`.
+    pub fn coerce(self, t: Ty, v: Value) -> Value {
+        match t {
+            Ty::Number | Ty::Int | Ty::Uint => t.coerce(Value::Num(self.number(&v))),
+            Ty::Boolean => Value::Bool(self.truthy(&v)),
+            Ty::Any | Ty::String => t.coerce(v),
+        }
+    }
+}
+
 /// A variable's type: what values written to it are coerced to (ECMA-262 §9, ActionScript 3.0's
 /// `int` and `uint` as ToInt32 and ToUint32).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -519,6 +568,8 @@ pub enum MathFn {
     Floor,
     Ceil,
     Round,
+    /// The number without its fraction (`int(x)` of the older language; not a `Math` name).
+    Trunc,
     /// From the player's seeded generator: the same movie and events give the same numbers.
     Random,
 }
@@ -541,7 +592,7 @@ impl MathFn {
         match self {
             MathFn::Min | MathFn::Max => None,
             MathFn::Random => Some(0),
-            MathFn::Abs | MathFn::Floor | MathFn::Ceil | MathFn::Round => Some(1),
+            MathFn::Abs | MathFn::Floor | MathFn::Ceil | MathFn::Round | MathFn::Trunc => Some(1),
         }
     }
 }
@@ -554,6 +605,8 @@ pub enum LValue {
     Local { i: u16 },
     /// A variable of the timeline.
     Var { n: String },
+    /// A variable of another timeline (`_root.score`; ActionScript 1.0 and 2.0).
+    VarOf { at: Place, n: String },
     /// An instance property.
     Prop { at: Place, p: Property },
     /// A text field's text (`field.text = …`, `field.appendText(…)` as `+=`).
@@ -570,6 +623,8 @@ pub enum Expr {
     Lit { v: Value },
     Local { i: u16 },
     Var { n: String },
+    /// A variable of another timeline.
+    VarOf { at: Place, n: String },
     Get { at: Place, p: Prop },
     /// The keyboard event's `keyCode`.
     Key,
@@ -753,6 +808,8 @@ pub enum S {
     /// A timeline method on an instance; `args` are the frame and the scene, when it takes them.
     Act { at: Place, m: Method, args: Vec<Expr> },
     Trace { args: Vec<Expr> },
+    /// `stopAllSounds()` (ADR 0148).
+    StopSounds,
     /// `addEventListener` (`add`) or `removeEventListener`.
     Listen { at: Place, ev: ListenEvent, f: FuncRef, add: bool },
 }

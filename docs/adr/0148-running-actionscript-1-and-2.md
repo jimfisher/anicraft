@@ -1,6 +1,6 @@
 # ADR 0148: Running ActionScript 1.0 and 2.0 from source
 
-* Status: proposed (2026-12-22). Nothing here is built.
+* Status: proposed (2026-12-22). The script IR and its evaluator carry the older rules; the language isn't read yet.
 * Relates to: ADR 0013 (ActionScript compatibility), ADR 0052 (small logic), ADR 0120 (binary
   `.fla` files), backlog P-031, #293. ADR 0143 (the script language is the document's, not merged yet)
   decides where the language is stored; this ADR works with or without it.

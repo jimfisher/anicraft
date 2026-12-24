@@ -16,7 +16,7 @@
 
 use crate::actions::as3::ir::{Base, Function, ListenEvent, Place, Prop, Value};
 use crate::actions::as3::run::{self, Stop, World};
-use crate::actions::as3::{Compiled, Decls, Problem};
+use crate::actions::as3::{Compiled, Decls, MovieVars, Problem};
 use crate::actions::{Action, ButtonEvent, EventHandler, FrameRef, FrameScript, PluginScript, Property, Seg, Target};
 use crate::eval::{Play, Work, evaluate_shown, evaluate_symbol, guide_walk};
 use crate::field::{Changed, Edit, Editor, FieldLook, FieldState, chars, fit, scroll_to_caret};
@@ -720,6 +720,8 @@ struct Run<'a, 'h> {
     /// Each timeline's declarations (ADR 0052), made the first time a script there
     /// needs them.
     decls: BTreeMap<TimelineRef, Arc<Decls>>,
+    /// The movie's variables, once a script needs to know of another timeline's (ADR 0148).
+    movie: Option<Arc<MovieVars>>,
     /// Script fuel left this step.
     fuel: u64,
     /// What is left of [`MAX_WORK_PER_STEP`].
@@ -728,7 +730,7 @@ struct Run<'a, 'h> {
 
 impl<'a, 'h> Run<'a, 'h> {
     fn new(doc: &'a Document, st: PlayerState, host: &'h mut dyn ScriptHost) -> Self {
-        Run { doc, st, host, nodes: Vec::new(), dirty: true, pending: VecDeque::new(), actions: 0, enters: 0, halted: false, output: Vec::new(), dropped: 0, sounds: Vec::new(), graphics: BTreeMap::new(), decls: BTreeMap::new(), fuel: MAX_FUEL_PER_STEP, work: Work::new(MAX_WORK_PER_STEP) }
+        Run { doc, st, host, nodes: Vec::new(), dirty: true, pending: VecDeque::new(), actions: 0, enters: 0, halted: false, output: Vec::new(), dropped: 0, sounds: Vec::new(), graphics: BTreeMap::new(), decls: BTreeMap::new(), movie: None, fuel: MAX_FUEL_PER_STEP, work: Work::new(MAX_WORK_PER_STEP) }
     }
 
     fn remember_graphics(&mut self) {
@@ -998,8 +1000,8 @@ impl<'a, 'h> Run<'a, 'h> {
             Some(Node { kind: NodeKind::MovieClip, symbol: Some(s), .. }) => TimelineRef::Symbol(*s),
             _ => TimelineRef::Root,
         };
-        let doc = self.doc;
-        self.decls.entry(key).or_insert_with(|| Arc::new(decls(doc, key))).clone()
+        let (doc, movie) = (self.doc, &mut self.movie);
+        self.decls.entry(key).or_insert_with(|| Arc::new(decls_in(doc, key, movie))).clone()
     }
 
     /// Runs a compiled frame script on timeline `owner` (ADR 0052): when every name
@@ -1012,7 +1014,7 @@ impl<'a, 'h> Run<'a, 'h> {
             return;
         }
         let where_ = format!("Script on frame {} of {}", u64::from(frame) + 1, self.timeline_name(i));
-        self.run_code(owner, d, None, &where_, |w, fuel| run::run_script(w, &c.body, &c.inner, fuel));
+        self.run_code(owner, d, None, &where_, |w, fuel| run::run_compiled(w, c, fuel));
     }
 
     /// Runs code on timeline `owner` with this step's fuel; writes why it stopped early.
@@ -1745,13 +1747,31 @@ pub fn timeline_scripts(tl: &Timeline) -> Vec<(u32, usize, &Compiled)> {
 /// A timeline's declarations: every function and variable its frame scripts declare (the main
 /// timeline's from every scene, in scene order).
 pub fn decls(doc: &Document, which: TimelineRef) -> Decls {
-    match which {
-        TimelineRef::Root => Decls::build(doc.scenes.iter().flat_map(|s| timeline_scripts(&s.timeline)).map(|(_, _, c)| c)),
+    decls_in(doc, which, &mut None)
+}
+
+/// [`decls`], with the movie's variables kept in `movie` once a timeline has needed them.
+pub fn decls_in(doc: &Document, which: TimelineRef, movie: &mut Option<Arc<MovieVars>>) -> Decls {
+    let scripts: Vec<&Compiled> = match which {
+        TimelineRef::Root => doc.scenes.iter().flat_map(|s| timeline_scripts(&s.timeline)).map(|(_, _, c)| c).collect(),
         TimelineRef::Symbol(id) => match doc.symbol(id) {
-            Some(s) if s.kind == SymbolKind::MovieClip => Decls::build(timeline_scripts(&s.timeline).into_iter().map(|(_, _, c)| c)),
-            _ => Decls::default(),
+            Some(s) if s.kind == SymbolKind::MovieClip => timeline_scripts(&s.timeline).into_iter().map(|(_, _, c)| c).collect(),
+            _ => Vec::new(),
         },
+    };
+    let d = Decls::build(scripts.iter().copied());
+    if !scripts.iter().any(|c| d.asks_movie(c)) {
+        return d;
     }
+    let movie = movie.get_or_insert_with(|| Arc::new(movie_vars(doc)));
+    d.with_movie(movie.clone())
+}
+
+/// Every variable the movie's scripts set (ADR 0148): a script may read another timeline's
+/// (`_root.score`).
+pub fn movie_vars(doc: &Document) -> MovieVars {
+    let clips = doc.library.iter().filter(|s| s.kind == SymbolKind::MovieClip).map(|s| &s.timeline);
+    MovieVars::build(doc.scenes.iter().map(|s| &s.timeline).chain(clips).flat_map(timeline_scripts).map(|(_, _, c)| c))
 }
 
 /// Why a compiled script on timeline `which` doesn't run there: names it takes from other
@@ -1880,6 +1900,16 @@ impl World for Script<'_, '_, '_> {
         }
     }
 
+    fn stop_sounds(&mut self) -> Result<(), Option<String>> {
+        if !self.r.budget() {
+            return Err(None);
+        }
+        // What this step started is stopped with the rest: each sound's own Stop says so.
+        let stop = |s: &Arc<crate::Sound>| Started { sound: crate::FrameSound { sync: SoundSync::Stop, ..crate::FrameSound::new(s.id) }, gain: 1.0, span: 1 };
+        self.r.sounds = self.r.doc.sounds.iter().map(stop).collect();
+        Ok(())
+    }
+
     fn read(&mut self, name: &str) -> Result<Value, String> {
         if let Some(v) = self.r.st.vars.get(&self.owner).and_then(|m| m.get(name)) {
             return Ok(v.clone());
@@ -1890,6 +1920,36 @@ impl World for Script<'_, '_, '_> {
     fn write(&mut self, name: &str, v: Value) -> Result<(), String> {
         let t = *self.decls.vars.get(name).ok_or_else(|| format!("`{name}` isn't a variable of this timeline"))?;
         self.r.st.vars.entry(self.owner.clone()).or_default().insert(name.to_string(), t.coerce(v));
+        Ok(())
+    }
+
+    fn read_of(&mut self, at: &Place, name: &str) -> Result<Value, String> {
+        let from = self.from()?;
+        let Some(n) = self.r.place(from, self.ev.as_ref(), at)?.and_then(|i| self.r.nodes.get(i)) else { return Err("the stage has no variables".into()) };
+        if !matches!(n.kind, NodeKind::Root | NodeKind::MovieClip) {
+            return Err(format!("“{}” is {}; only movie clips and the main timeline have variables", n.name, kind_name(n.kind)));
+        }
+        Ok(self.r.st.vars.get(&n.path).and_then(|m| m.get(name)).cloned().unwrap_or_default())
+    }
+
+    fn write_of(&mut self, at: &Place, name: &str, v: Value) -> Result<(), Option<String>> {
+        if !self.r.budget() {
+            return Err(None);
+        }
+        let from = self.from().map_err(Some)?;
+        let node = self.r.place(from, self.ev.as_ref(), at).map(|i| i.and_then(|i| self.r.nodes.get(i)));
+        let path = match node {
+            Ok(Some(n)) if matches!(n.kind, NodeKind::Root | NodeKind::MovieClip) => n.path.clone(),
+            Ok(_) => {
+                self.r.out(format!("Set `{name}` ({at}): only movie clips and the main timeline have variables"));
+                return Ok(());
+            }
+            Err(why) => {
+                self.r.out(format!("Set `{name}` ({at}): {why}"));
+                return Ok(());
+            }
+        };
+        self.r.st.vars.entry(path).or_default().insert(name.to_string(), v);
         Ok(())
     }
 

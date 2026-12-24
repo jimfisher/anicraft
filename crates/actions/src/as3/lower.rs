@@ -1101,5 +1101,5 @@ pub(super) fn lower(prog: &[Stmt]) -> Result<Compiled, Vec<Problem>> {
         return Err(tidy(l.problems));
     }
     let steps = count(&body) + functions.iter().map(|f| count(&f.body)).sum::<usize>();
-    Ok(Compiled { body, inner: top.inner, functions, vars: l.vars.into_iter().collect(), free: l.free, notes: tidy(l.notes), steps })
+    Ok(Compiled { body, inner: top.inner, functions, vars: l.vars.into_iter().collect(), free: l.free, notes: tidy(l.notes), steps, rules: ir::Rules::As3, reads_of: Vec::new(), sets_of: Vec::new() })
 }

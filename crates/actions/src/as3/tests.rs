@@ -1,7 +1,7 @@
 use super::ir::*;
 use super::run::{self, Stop, World};
 use super::*;
-use crate::{Action, FrameRef, Property};
+use crate::{Action, FrameRef, Property, Target};
 use std::collections::BTreeMap;
 
 fn ok(src: &str) -> Compiled {
@@ -72,6 +72,20 @@ impl World for Mock {
         })
         .map_or("?", Prop::name);
         self.props.insert((at.path.0.clone(), name), v);
+        Ok(())
+    }
+    fn read_of(&mut self, at: &Place, name: &str) -> Result<Value, String> {
+        if at.path.0 == "ghost" {
+            return Err("no instance named “ghost” here".into());
+        }
+        Ok(self.vars.get(&format!("{at}:{name}")).cloned().unwrap_or_default())
+    }
+    fn write_of(&mut self, at: &Place, name: &str, v: Value) -> Result<(), Option<String>> {
+        self.vars.insert(format!("{at}:{name}"), v);
+        Ok(())
+    }
+    fn stop_sounds(&mut self) -> Result<(), Option<String>> {
+        self.log.push("stop sounds".into());
         Ok(())
     }
     fn set_text(&mut self, at: &Place, text: String) -> Result<(), Option<String>> {
@@ -625,3 +639,40 @@ fn scripts_set_html_text_limits_and_listen_for_changes() {
     assert!(err("this.htmlText = \"x\";").2.contains("isn't a text field"));
 }
 
+
+/// ActionScript 1.0 and 2.0 convert differently, and differently again before Flash Player 7
+/// (ADR 0148): the same statements by each set of rules.
+#[test]
+fn values_convert_by_the_rules_a_script_runs_by() {
+    let src = "var u:*;\ntrace(u + 1);\ntrace(\"[\" + u + \"]\");\ntrace(u < 5);\ntrace(\"yes\" ? \"true\" : \"false\");\ntrace(-u);\ntrace(!\"2\" || \"none\");";
+    let play = |rules| {
+        let c = Compiled { rules, ..ok(src) };
+        let mut m = Mock { decls: Decls::build([&c]), ..Mock::default() };
+        assert_eq!(run::run_compiled(&mut m, &c, run::FUEL_PER_RUN).1, Ok(()));
+        m.log
+    };
+    let modern = ["NaN", "[undefined]", "false", "true", "NaN", "none"];
+    assert_eq!(play(ir::Rules::As3), modern);
+    assert_eq!(play(ir::Rules::Flash7), modern);
+    assert_eq!(play(ir::Rules::Flash6), ["1", "[]", "true", "false", "0", "none"]);
+}
+
+/// A variable of another clip is read and set where it lives. One on a clip that isn't there
+/// stops an ActionScript 3.0 script; by the older rules it is undefined, and Output says so.
+#[test]
+fn another_clips_variables_are_read_and_set() {
+    let place = |p: &str| ir::Place { base: ir::Base::This, path: Target::new(p) };
+    let say = |at| ir::Stmt { l: 1, s: ir::S::Trace { args: vec![ir::Expr::VarOf { at: place(at), n: "lit".into() }] } };
+    let set = ir::Stmt { l: 1, s: ir::S::Do { x: ir::Expr::Set { to: ir::LValue::VarOf { at: place("lamp"), n: "lit".into() }, op: None, v: Box::new(ir::Expr::Lit { v: Value::Num(2.0) }) } } };
+    let play = |rules| {
+        let c = Compiled { rules, body: vec![set.clone(), say("lamp"), say("ghost"), ir::Stmt { l: 1, s: ir::S::StopSounds }], ..ok("") };
+        let mut m = Mock::default();
+        let r = run::run_compiled(&mut m, &c, run::FUEL_PER_RUN).1;
+        (r.is_ok(), m.log)
+    };
+    assert_eq!(play(ir::Rules::As3), (false, vec!["2".to_string()]));
+    let (went_on, log) = play(ir::Rules::Flash7);
+    assert!(went_on && log.len() == 4, "{log:?}");
+    assert_eq!((log[0].as_str(), log[2].as_str(), log[3].as_str()), ("2", "undefined", "stop sounds"));
+    assert!(log[1].contains("ghost"), "{log:?}");
+}

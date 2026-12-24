@@ -416,6 +416,19 @@ fn action(a: &Action) -> Value {
     Value::Object(o)
 }
 
+/// A compiled script for the player: its statements, the rules it runs by and the functions
+/// written in place.
+fn code(c: &anicraft_doc::actions::as3::Compiled) -> Value {
+    let mut o = json!({"b": c.body});
+    if !c.rules.is_as3() {
+        o["r"] = json!(c.rules);
+    }
+    if !c.inner.is_empty() {
+        o["i"] = json!(c.inner);
+    }
+    o
+}
+
 fn actions(list: &[Action]) -> Value {
     Value::Array(list.iter().map(action).collect())
 }
@@ -940,11 +953,7 @@ impl<'a> Bake<'a> {
                         match (src.compiled(), decls) {
                             // It runs where its names from other frames are all there.
                             (Ok(c), Some(d)) if d.problems(c).is_empty() => {
-                                let mut o = json!({"b": c.body});
-                                if !c.inner.is_empty() {
-                                    o["i"] = json!(c.inner);
-                                }
-                                a.push(json!({"as": o}));
+                                a.push(json!({"as": code(c)}));
                                 if !c.notes.is_empty() {
                                     self.notes.entry(OUTSIDE_CALLS).or_default().insert(key);
                                 }

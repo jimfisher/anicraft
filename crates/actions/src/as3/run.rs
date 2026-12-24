@@ -55,9 +55,15 @@ pub trait World {
     /// `restrict`: text or `null`; ADR 0107).
     fn set_field(&mut self, at: &Place, p: Prop, v: Value) -> Result<(), Option<String>>;
     fn trace(&mut self, line: String);
+    /// Stops every sound that is playing (ADR 0148).
+    fn stop_sounds(&mut self) -> Result<(), Option<String>>;
     /// A timeline variable's value, and writing one (the world knows its type).
     fn read(&mut self, name: &str) -> Result<Value, String>;
     fn write(&mut self, name: &str, v: Value) -> Result<(), String>;
+    /// A variable of the timeline `at` (undefined when nothing has set it), and setting one.
+    /// Reading fails when `at` isn't there; setting then writes a line to Output, as actions do.
+    fn read_of(&mut self, at: &Place, name: &str) -> Result<Value, String>;
+    fn write_of(&mut self, at: &Place, name: &str, v: Value) -> Result<(), Option<String>>;
     /// The timeline's function by that name.
     fn function(&mut self, name: &str) -> Option<Arc<Function>>;
     /// Adds (or removes) a listener; `name` is how it is known (adding the same again does
@@ -98,13 +104,23 @@ struct Vm<'w> {
     fuel: u64,
     depth: usize,
     line: u32,
+    rules: Rules,
 }
 
 type R<T> = Result<T, Stop>;
 
 /// Runs a frame script's top-level statements; returns the fuel used and how it ended.
 pub fn run_script(w: &mut dyn World, body: &[Stmt], inner: &[Arc<Function>], fuel: u64) -> (u64, Result<(), Stop>) {
-    let mut vm = Vm { w, fuel, depth: 0, line: 0 };
+    run_by(w, Rules::As3, body, inner, fuel)
+}
+
+/// Runs a compiled frame script by its language's rules.
+pub fn run_compiled(w: &mut dyn World, c: &super::Compiled, fuel: u64) -> (u64, Result<(), Stop>) {
+    run_by(w, c.rules, &c.body, &c.inner, fuel)
+}
+
+fn run_by(w: &mut dyn World, rules: Rules, body: &[Stmt], inner: &[Arc<Function>], fuel: u64) -> (u64, Result<(), Stop>) {
+    let mut vm = Vm { w, fuel, depth: 0, line: 0, rules };
     let mut frame = Frame { locals: Vec::new(), types: &[], inner };
     let r = vm.block(body, &mut frame).map(|_| ());
     (fuel - vm.fuel, r)
@@ -112,7 +128,7 @@ pub fn run_script(w: &mut dyn World, body: &[Stmt], inner: &[Arc<Function>], fue
 
 /// Calls a listener's function with the event (its first parameter).
 pub fn run_listener(w: &mut dyn World, f: &Arc<Function>, fuel: u64) -> (u64, Result<(), Stop>) {
-    let mut vm = Vm { w, fuel, depth: 0, line: f.line };
+    let mut vm = Vm { w, fuel, depth: 0, line: f.line, rules: Rules::As3 };
     let r = vm.call(f, &[Expr::Event], &mut Frame { locals: Vec::new(), types: &[], inner: &[] }).map(|_| ());
     (fuel - vm.fuel, r)
 }
@@ -177,11 +193,11 @@ pub fn strict_eq(a: &Value, b: &Value) -> bool {
 }
 
 /// `<` (§11.8.5): text by UTF-16 units, the rest as numbers; `None` when a NaN is involved.
-fn compare(a: &Value, b: &Value) -> Option<std::cmp::Ordering> {
+fn compare(rules: Rules, a: &Value, b: &Value) -> Option<std::cmp::Ordering> {
     if let (Value::Str(x), Value::Str(y)) = (a, b) {
         return Some(x.encode_utf16().cmp(y.encode_utf16()));
     }
-    a.number().partial_cmp(&b.number())
+    rules.number(a).partial_cmp(&rules.number(b))
 }
 
 /// Text cut to [`MAX_TRACE_CHARS`] UTF-16 units (never through a surrogate pair), with `…`.
@@ -213,6 +229,29 @@ impl Vm<'_> {
         Err(Stop::Error { line: self.line, message: message.into() })
     }
 
+    fn truthy(&mut self, x: &Expr, fr: &mut Frame<'_>) -> R<bool> {
+        let v = self.expr(x, fr)?;
+        Ok(self.rules.truthy(&v))
+    }
+
+    fn get(&mut self, at: &Place, p: Prop) -> R<Value> {
+        let r = self.w.get(at, p);
+        self.seen(r)
+    }
+
+    /// What was read of an instance. One that isn't there stops an ActionScript 3.0 script; in
+    /// the older language it reads as undefined, and Output says so.
+    fn seen(&mut self, r: Result<Value, String>) -> R<Value> {
+        match r {
+            Ok(v) => Ok(v),
+            Err(message) if self.rules.is_as3() => Err(Stop::Error { line: self.line, message }),
+            Err(message) => {
+                self.w.trace(trace_line(format!("Line {}: {message}", self.line)));
+                Ok(Value::Undefined)
+            }
+        }
+    }
+
     fn block(&mut self, list: &[Stmt], fr: &mut Frame<'_>) -> R<Flow> {
         for s in list {
             match self.stmt(s, fr)? {
@@ -231,7 +270,7 @@ impl Vm<'_> {
                 self.expr(x, fr)?;
             }
             S::If { c, a, b } => {
-                let c = self.expr(c, fr)?.truthy();
+                let c = self.truthy(c, fr)?;
                 return self.block(if c { a } else { b }, fr);
             }
             S::Loop { c, body, next, first } => {
@@ -239,7 +278,7 @@ impl Vm<'_> {
                 loop {
                     if test && let Some(c) = c {
                         self.line = st.l;
-                        if !self.expr(c, fr)?.truthy() {
+                        if !self.truthy(c, fr)? {
                             break;
                         }
                     }
@@ -295,8 +334,14 @@ impl Vm<'_> {
                 for a in args {
                     parts.push(self.expr(a, fr)?.text());
                 }
-                self.w.trace(trace_line(parts.join(" ")));
+                let mut line = parts.join(" ");
+                if !self.rules.is_as3() {
+                    // The older language's `newline` is a carriage return.
+                    line = line.replace("\r\n", "\n").replace('\r', "\n");
+                }
+                self.w.trace(trace_line(line));
             }
+            S::StopSounds => self.w.stop_sounds().map_err(|e| lift(st.l, e))?,
             S::Listen { at, ev, f, add } => {
                 let func = match f {
                     FuncRef::Named(n) => match self.w.function(n) {
@@ -326,17 +371,18 @@ impl Vm<'_> {
 
     fn binary(&mut self, op: BinOp, a: Value, b: Value) -> R<Value> {
         use std::cmp::Ordering::*;
+        let num = |v: &Value| self.rules.number(v);
         Ok(match op {
-            BinOp::Add if a.is_str() || b.is_str() => return self.text(a.text() + &b.text()),
-            BinOp::Add => Value::Num(a.number() + b.number()),
-            BinOp::Sub => Value::Num(a.number() - b.number()),
-            BinOp::Mul => Value::Num(a.number() * b.number()),
-            BinOp::Div => Value::Num(a.number() / b.number()),
-            BinOp::Mod => Value::Num(a.number() % b.number()),
-            BinOp::Lt => Value::Bool(compare(&a, &b) == Some(Less)),
-            BinOp::Gt => Value::Bool(compare(&a, &b) == Some(Greater)),
-            BinOp::Le => Value::Bool(matches!(compare(&a, &b), Some(Less | Equal))),
-            BinOp::Ge => Value::Bool(matches!(compare(&a, &b), Some(Greater | Equal))),
+            BinOp::Add if a.is_str() || b.is_str() => return self.text(self.rules.text(&a) + &self.rules.text(&b)),
+            BinOp::Add => Value::Num(num(&a) + num(&b)),
+            BinOp::Sub => Value::Num(num(&a) - num(&b)),
+            BinOp::Mul => Value::Num(num(&a) * num(&b)),
+            BinOp::Div => Value::Num(num(&a) / num(&b)),
+            BinOp::Mod => Value::Num(num(&a) % num(&b)),
+            BinOp::Lt => Value::Bool(compare(self.rules, &a, &b) == Some(Less)),
+            BinOp::Gt => Value::Bool(compare(self.rules, &a, &b) == Some(Greater)),
+            BinOp::Le => Value::Bool(matches!(compare(self.rules, &a, &b), Some(Less | Equal))),
+            BinOp::Ge => Value::Bool(matches!(compare(self.rules, &a, &b), Some(Greater | Equal))),
             BinOp::Eq => Value::Bool(loose_eq(&a, &b)),
             BinOp::Ne => Value::Bool(!loose_eq(&a, &b)),
             BinOp::StrictEq => Value::Bool(strict_eq(&a, &b)),
@@ -348,6 +394,10 @@ impl Vm<'_> {
         match to {
             LValue::Local { i } => Ok(fr.locals.get(usize::from(*i)).cloned().unwrap_or_default()),
             LValue::Var { n } => self.w.read(n).map_err(|message| Stop::Error { line: self.line, message }),
+            LValue::VarOf { at, n } => {
+                let r = self.w.read_of(at, n);
+                self.seen(r)
+            }
             LValue::Prop { at, p } => {
                 let prop = match p {
                     Property::X => Prop::X,
@@ -358,7 +408,7 @@ impl Vm<'_> {
                     Property::ScaleX => Prop::ScaleX,
                     Property::ScaleY => Prop::ScaleY,
                 };
-                self.w.get(at, prop).map_err(|message| Stop::Error { line: self.line, message })
+                self.get(at, prop)
             }
             LValue::Text { at } => self.w.get(at, Prop::Text).map_err(|message| Stop::Error { line: self.line, message }),
             LValue::Field { at, p } => self.w.get(at, *p).map_err(|message| Stop::Error { line: self.line, message }),
@@ -380,8 +430,12 @@ impl Vm<'_> {
                 self.w.write(n, v).map_err(|message| Stop::Error { line: self.line, message })?;
                 self.w.read(n).map_err(|message| Stop::Error { line: self.line, message })
             }
+            LValue::VarOf { at, n } => {
+                self.w.write_of(at, n, v.clone()).map_err(|e| lift(self.line, e))?;
+                Ok(v)
+            }
             LValue::Prop { at, p } => {
-                let n = v.number();
+                let n = self.rules.number(&v);
                 if !n.is_finite() {
                     return self.err(format!("`{}` is set to a number, not {}", prop_name(*p), shown(&v)));
                 }
@@ -423,15 +477,19 @@ impl Vm<'_> {
             Expr::Lit { v } => v.clone(),
             Expr::Local { i } => fr.locals.get(usize::from(*i)).cloned().unwrap_or_default(),
             Expr::Var { n } => self.w.read(n).map_err(|message| Stop::Error { line: self.line, message })?,
-            Expr::Get { at, p } => self.w.get(at, *p).map_err(|message| Stop::Error { line: self.line, message })?,
+            Expr::VarOf { at, n } => {
+                let r = self.w.read_of(at, n);
+                self.seen(r)?
+            }
+            Expr::Get { at, p } => self.get(at, *p)?,
             Expr::Key => Value::Num(self.w.key_code().map_err(|message| Stop::Error { line: self.line, message })?),
             Expr::Event => return self.err("the event can only be passed to a function's event parameter"),
             Expr::Un { op, x } => {
                 let v = self.expr(x, fr)?;
                 match op {
-                    UnOp::Neg => Value::Num(-v.number()),
-                    UnOp::Plus => Value::Num(v.number()),
-                    UnOp::Not => Value::Bool(!v.truthy()),
+                    UnOp::Neg => Value::Num(-self.rules.number(&v)),
+                    UnOp::Plus => Value::Num(self.rules.number(&v)),
+                    UnOp::Not => Value::Bool(!self.rules.truthy(&v)),
                 }
             }
             Expr::Bin { op, a, b } => {
@@ -441,14 +499,14 @@ impl Vm<'_> {
             }
             Expr::And { a, b } => {
                 let a = self.expr(a, fr)?;
-                if a.truthy() { self.expr(b, fr)? } else { a }
+                if self.rules.truthy(&a) { self.expr(b, fr)? } else { a }
             }
             Expr::Or { a, b } => {
                 let a = self.expr(a, fr)?;
-                if a.truthy() { a } else { self.expr(b, fr)? }
+                if self.rules.truthy(&a) { a } else { self.expr(b, fr)? }
             }
             Expr::Cond { c, a, b } => {
-                if self.expr(c, fr)?.truthy() {
+                if self.truthy(c, fr)? {
                     self.expr(a, fr)?
                 } else {
                     self.expr(b, fr)?
@@ -457,7 +515,8 @@ impl Vm<'_> {
             Expr::Math { f, args } => {
                 let mut v = Vec::with_capacity(args.len());
                 for a in args {
-                    v.push(self.expr(a, fr)?.number());
+                    let x = self.expr(a, fr)?;
+                    v.push(self.rules.number(&x));
                 }
                 let x = v.first().copied().unwrap_or(f64::NAN);
                 Value::Num(match f {
@@ -467,6 +526,7 @@ impl Vm<'_> {
                     MathFn::Floor => x.floor(),
                     MathFn::Ceil => x.ceil(),
                     MathFn::Round => round(x),
+                    MathFn::Trunc => x.trunc(),
                     MathFn::Random => self.w.random(),
                 })
             }
@@ -493,14 +553,15 @@ impl Vm<'_> {
                 return self.store(to, new, fr);
             }
             Expr::Step { to, d, post } => {
-                let old = Value::Num(self.load(to, fr)?.number());
-                let new = Value::Num(old.number() + f64::from(*d));
+                let was = self.load(to, fr)?;
+                let was = self.rules.number(&was);
+                let (old, new) = (Value::Num(was), Value::Num(was + f64::from(*d)));
                 let stored = self.store(to, new, fr)?;
                 if *post { old } else { stored }
             }
             Expr::Cast { t, x } => {
                 let v = self.expr(x, fr)?;
-                t.coerce(v)
+                self.rules.coerce(*t, v)
             }
         })
     }

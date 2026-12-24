@@ -730,8 +730,22 @@ var AniCraft = (function () {
 
   const NORMAL = { k: 0 }, BREAK = { k: 1 }, CONTINUE = { k: 2 };
 
-  // The evaluator over a world `w` (see Script below).
-  function Vm(w, fuel) {
+  // The older ActionScript's conversions (ir.rs `Rules`): "flash6" is a movie made for Flash
+  // Player 6 or earlier, where undefined is 0 in sums and "" in text, and text is true when it
+  // is a number other than 0.
+  function numberOf(rules, v) {
+    return v === undefined && rules === "flash6" ? 0 : +v;
+  }
+  function textOf(rules, v) {
+    return v === undefined && rules === "flash6" ? "" : String(v);
+  }
+  function truthy(rules, v) {
+    return typeof v === "string" && rules === "flash6" ? !!+v : !!v;
+  }
+
+  // The evaluator over a world `w` (see Script below), by `rules` ("as3", "flash7", "flash6").
+  function Vm(w, fuel, rules) {
+    this.rules = rules || "as3";
     this.w = w;
     this.fuel = fuel;
     this.depth = 0;
@@ -757,6 +771,16 @@ var AniCraft = (function () {
     if (r.err !== undefined) throw new Stop("error", this.line, r.err);
     return r.ok;
   };
+  Vm.prototype.test = function (x, fr) {
+    return truthy(this.rules, this.expr(x, fr));
+  };
+  // What was read of an instance (run.rs `seen`): in the older language one that isn't there
+  // reads as undefined, and Output says so.
+  Vm.prototype.seen = function (r) {
+    if (r.err === undefined || this.rules === "as3") return this.wrap(r);
+    this.w.trace(traceLine("Line " + this.line + ": " + r.err));
+    return undefined;
+  };
   Vm.prototype.block = function (list, fr) {
     for (const s of list) {
       const f = this.stmt(s, fr);
@@ -772,13 +796,13 @@ var AniCraft = (function () {
         this.expr(st.x, fr);
         return NORMAL;
       case "if":
-        return this.block(this.expr(st.c, fr) ? st.a : st.b, fr);
+        return this.block(this.test(st.c, fr) ? st.a : st.b, fr);
       case "loop": {
         let test = st.first;
         for (;;) {
           if (test && st.c !== undefined && st.c !== null) {
             this.line = st.l;
-            if (!this.expr(st.c, fr)) break;
+            if (!this.test(st.c, fr)) break;
           }
           test = true;
           this.tick(1);
@@ -821,9 +845,14 @@ var AniCraft = (function () {
       case "trace": {
         const parts = [];
         for (const a of st.args) parts.push(String(this.expr(a, fr)));
-        this.w.trace(traceLine(parts.join(" ")));
+        let line = parts.join(" ");
+        if (this.rules !== "as3") line = line.replace(/\r\n?/g, "\n");
+        this.w.trace(traceLine(line));
         return NORMAL;
       }
+      case "stop_sounds":
+        this.lift(st.l, this.w.stopSounds());
+        return NORMAL;
       case "listen": {
         let func;
         if (st.f.named !== undefined) {
@@ -848,27 +877,32 @@ var AniCraft = (function () {
     this.tick(Math.floor(n / 64));
     return s;
   };
+  // Two values to compare: text with text, the rest as numbers.
+  Vm.prototype.pair = function (a, b, go) {
+    return typeof a === "string" && typeof b === "string" ? go(a, b) : go(numberOf(this.rules, a), numberOf(this.rules, b));
+  };
   Vm.prototype.binary = function (op, a, b) {
+    const num = (v) => numberOf(this.rules, v);
     switch (op) {
       case "add":
-        if (typeof a === "string" || typeof b === "string") return this.text(String(a) + String(b));
-        return +a + +b;
+        if (typeof a === "string" || typeof b === "string") return this.text(textOf(this.rules, a) + textOf(this.rules, b));
+        return num(a) + num(b);
       case "sub":
-        return +a - +b;
+        return num(a) - num(b);
       case "mul":
-        return +a * +b;
+        return num(a) * num(b);
       case "div":
-        return +a / +b;
+        return num(a) / num(b);
       case "mod":
-        return +a % +b;
+        return num(a) % num(b);
       case "lt":
-        return a < b;
+        return this.pair(a, b, (x, y) => x < y);
       case "gt":
-        return a > b;
+        return this.pair(a, b, (x, y) => x > y);
       case "le":
-        return a <= b;
+        return this.pair(a, b, (x, y) => x <= y);
       case "ge":
-        return a >= b;
+        return this.pair(a, b, (x, y) => x >= y);
       case "eq":
         return a == b;
       case "ne":
@@ -883,8 +917,9 @@ var AniCraft = (function () {
   Vm.prototype.load = function (to, fr) {
     if (to.k === "local") return fr.locals[to.i];
     if (to.k === "var") return this.wrap(this.w.read(to.n));
+    if (to.k === "var_of") return this.seen(this.w.readOf(to.at, to.n));
     if (to.k === "text") return this.wrap(this.w.get(to.at, "text"));
-    return this.wrap(this.w.get(to.at, to.p));
+    return to.k === "prop" ? this.seen(this.w.get(to.at, to.p)) : this.wrap(this.w.get(to.at, to.p));
   };
   Vm.prototype.store = function (to, v, fr) {
     if (to.k === "local") {
@@ -895,6 +930,10 @@ var AniCraft = (function () {
     if (to.k === "var") {
       this.wrap(this.w.write(to.n, v));
       return this.wrap(this.w.read(to.n));
+    }
+    if (to.k === "var_of") {
+      this.lift(this.line, this.w.writeOf(to.at, to.n, v));
+      return v;
     }
     if (to.k === "text") {
       if (v === null || v === undefined) this.err("`text` is set to text, not " + String(v));
@@ -916,7 +955,7 @@ var AniCraft = (function () {
       this.lift(this.line, this.w.setField(to.at, to.p, x));
       return x;
     }
-    const n = +v;
+    const n = numberOf(this.rules, v);
     if (!Number.isFinite(n)) this.err("`" + PROP_NAMES[to.p] + "` is set to a number, not " + shown(v));
     this.lift(this.line, this.w.set(to.at, to.p, n));
     return v;
@@ -931,14 +970,16 @@ var AniCraft = (function () {
       case "var":
         return this.wrap(this.w.read(e.n));
       case "get":
-        return this.wrap(this.w.get(e.at, e.p));
+        return this.seen(this.w.get(e.at, e.p));
+      case "var_of":
+        return this.seen(this.w.readOf(e.at, e.n));
       case "key":
         return this.wrap(this.w.keyCode());
       case "event":
         return this.err("the event can only be passed to a function's event parameter");
       case "un": {
         const v = this.expr(e.x, fr);
-        return e.op === "neg" ? -v : e.op === "plus" ? +v : !v;
+        return e.op === "neg" ? -numberOf(this.rules, v) : e.op === "plus" ? numberOf(this.rules, v) : !truthy(this.rules, v);
       }
       case "bin": {
         const a = this.expr(e.a, fr);
@@ -947,17 +988,17 @@ var AniCraft = (function () {
       }
       case "and": {
         const a = this.expr(e.a, fr);
-        return a ? this.expr(e.b, fr) : a;
+        return truthy(this.rules, a) ? this.expr(e.b, fr) : a;
       }
       case "or": {
         const a = this.expr(e.a, fr);
-        return a ? a : this.expr(e.b, fr);
+        return truthy(this.rules, a) ? a : this.expr(e.b, fr);
       }
       case "cond":
-        return this.expr(e.c, fr) ? this.expr(e.a, fr) : this.expr(e.b, fr);
+        return this.test(e.c, fr) ? this.expr(e.a, fr) : this.expr(e.b, fr);
       case "math": {
         const v = [];
-        for (const a of e.args) v.push(+this.expr(a, fr));
+        for (const a of e.args) v.push(numberOf(this.rules, this.expr(a, fr)));
         const x = v.length > 0 ? v[0] : Number.NaN;
         switch (e.f) {
           case "min":
@@ -972,6 +1013,8 @@ var AniCraft = (function () {
             return Math.ceil(x);
           case "round":
             return round(x);
+          case "trunc":
+            return Math.trunc(x);
           case "random":
             return this.w.random();
         }
@@ -998,12 +1041,15 @@ var AniCraft = (function () {
         return this.store(e.to, nv, fr);
       }
       case "step": {
-        const old = +this.load(e.to, fr);
+        const old = numberOf(this.rules, this.load(e.to, fr));
         const stored = this.store(e.to, old + e.d, fr);
         return e.post ? old : stored;
       }
-      case "cast":
-        return coerce(e.t, this.expr(e.x, fr));
+      case "cast": {
+        const v = this.expr(e.x, fr);
+        if (e.t === "boolean") return truthy(this.rules, v);
+        return coerce(e.t, e.t === "any" || e.t === "string" ? v : numberOf(this.rules, v));
+      }
     }
     return undefined;
   };
@@ -1041,8 +1087,8 @@ var AniCraft = (function () {
     return f.ret !== undefined && f.ret !== null ? coerce(f.ret, v) : undefined;
   };
   // Runs `go(vm)`; [fuel used, null or the Stop].
-  function runVm(w, fuel, go) {
-    const vm = new Vm(w, fuel);
+  function runVm(w, fuel, rules, go) {
+    const vm = new Vm(w, fuel, rules);
     try {
       go(vm);
       return [fuel - vm.fuel, null];
@@ -1052,10 +1098,10 @@ var AniCraft = (function () {
     }
   }
   function runScriptCode(w, code, fuel) {
-    return runVm(w, fuel, (vm) => vm.block(code.b, { locals: [], types: [], inner: code.i || [] }));
+    return runVm(w, fuel, code.r, (vm) => vm.block(code.b, { locals: [], types: [], inner: code.i || [] }));
   }
   function runListenerCode(w, f, fuel) {
-    return runVm(w, fuel, (vm) => {
+    return runVm(w, fuel, "as3", (vm) => {
       vm.line = f.line;
       vm.call(f, [{ e: "event" }], { locals: [], types: [], inner: [] });
     });
@@ -1127,6 +1173,12 @@ var AniCraft = (function () {
   Script.prototype.trace = function (line) {
     if (this.r.budget()) this.r.out(line);
   };
+  // `stopAllSounds()` (player.rs `stop_sounds`).
+  Script.prototype.stopSounds = function () {
+    if (!this.r.budget()) return null;
+    this.r.sounds = (this.r.M.sounds || []).map((_, i) => [i, "stop", 1, false, 1, 1, null]);
+    return undefined;
+  };
   Script.prototype.read = function (name) {
     const vars = this.r.st.vars.get(keyOf(this.owner));
     if (vars && name in vars.v) return { ok: vars.v[name] };
@@ -1137,14 +1189,33 @@ var AniCraft = (function () {
   Script.prototype.write = function (name, v) {
     const vt = this.tl.vt || {};
     if (!Object.prototype.hasOwnProperty.call(vt, name)) return { err: "`" + name + "` isn't a variable of this timeline" };
-    const k = keyOf(this.owner);
-    let vars = this.r.st.vars.get(k);
-    if (!vars) {
-      vars = { path: this.owner, v: Object.create(null) };
-      this.r.st.vars.set(k, vars);
-    }
-    vars.v[name] = coerce(vt[name], v);
+    this.r.setVar(this.owner, name, coerce(vt[name], v));
     return { ok: undefined };
+  };
+  // A variable of the timeline `at` (player.rs `read_of` and `write_of`).
+  Script.prototype.readOf = function (at, name) {
+    const f = this.from();
+    if (f.err !== undefined) return f;
+    const i = this.r.place(f.ok, this.ev, at);
+    if (i.err !== undefined) return i;
+    const n = i.ok === null ? undefined : this.r.nodes[i.ok];
+    if (!n) return { err: "the stage has no variables" };
+    if (n.kind !== ROOT && n.kind !== CLIP) return { err: "“" + n.name + "” is " + kindName(n.kind) + "; only movie clips and the main timeline have variables" };
+    const vars = this.r.st.vars.get(keyOf(n.path));
+    return { ok: vars && name in vars.v ? vars.v[name] : undefined };
+  };
+  Script.prototype.writeOf = function (at, name, v) {
+    if (!this.r.budget()) return null;
+    const f = this.from();
+    if (f.err !== undefined) return f.err;
+    const i = this.r.place(f.ok, this.ev, at);
+    const n = i.err !== undefined || i.ok === null ? undefined : this.r.nodes[i.ok];
+    if (!n || (n.kind !== ROOT && n.kind !== CLIP)) {
+      this.r.out("Set `" + name + "` (" + placeText(at) + "): " + (i.err !== undefined ? i.err : "only movie clips and the main timeline have variables"));
+      return undefined;
+    }
+    this.r.setVar(n.path, name, v);
+    return undefined;
   };
   Script.prototype.fn = function (name) {
     const fns = this.tl.fn || {};
@@ -1408,6 +1479,16 @@ var AniCraft = (function () {
     }
     if (st.hover !== null && !all.has(keyOf(st.hover))) st.hover = null;
     if (st.pressed !== null && !all.has(keyOf(st.pressed))) st.pressed = null;
+  };
+  // Sets a variable of timeline `on`.
+  Run.prototype.setVar = function (on, name, v) {
+    const k = keyOf(on);
+    let vars = this.st.vars.get(k);
+    if (!vars) {
+      vars = { path: on, v: Object.create(null) };
+      this.st.vars.set(k, vars);
+    }
+    vars.v[name] = v;
   };
   Run.prototype.queue = function (path) {
     if (!this.pending.some((p) => samePath(p, path))) this.pending.push(path);
