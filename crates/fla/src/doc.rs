@@ -1,6 +1,9 @@
 //! A legacy document into the AniCraft model: scenes, layers, keyframes and their artwork,
 //! symbol instances, tweens and the library (ADR 0120).
 //!
+//! Other versions' `Contents` (Flash MX 2004 and CS3) is read by [`crate::contents`] into the
+//! same lists (ADR 0147).
+//!
 //! Observed format (Flash 8–CS4 era; see ADR 0120 and the corpus notes): the `Contents`
 //! stream lists the document — library items (stream name, label, item id, symbol type), the
 //! stage, and one `CDocumentPage` record per scene (page stream name + scene label). Every page
@@ -20,6 +23,8 @@
 
 use crate::archive::{self, Graph, InstanceClass, Node};
 use crate::cfb::Compound;
+use crate::contents;
+use crate::layout::Edition;
 use crate::library::{self, ItemId, MediaKind};
 use crate::shape;
 use crate::report::{ImportError, Report};
@@ -34,9 +39,6 @@ use anicraft_geom::{FillRule, Path, Vec2};
 use anicraft_text::Fonts;
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
-
-/// The `Contents` stream's version byte on every corpus file of the Flash 8–CS4 era.
-const CONTENTS_VERSION: u8 = 0x3F;
 
 /// The 3-byte prefix of a stream-name string (`01 80 17`), then a one-byte length.
 const STREAM_NAME_PREFIX: [u8; 2] = [0x01, 0x80];
@@ -140,16 +142,14 @@ pub(crate) fn import_within(data: &[u8], max_converted: usize, max_edges: usize)
 pub(crate) fn import_limited(data: &[u8], max_converted: usize, max_edges: usize, max_pixels: u64) -> Result<(Document, Report), ImportError> {
     let file = Compound::new(data)?;
     let contents = file.stream("Contents")?;
-    if contents.first() != Some(&CONTENTS_VERSION) {
-        return Err(ImportError::UnsupportedVersion);
-    }
+    let version = contents.first().copied().unwrap_or_default();
+    let edition = Edition::of(version).ok_or(ImportError::UnsupportedVersion(version))?;
     let mut report = Report::default();
-    let mut pages = pages(&contents)?;
+    let (mut pages, mut items) = listed(&contents, edition)?;
     if pages.len() > MAX_SCENES {
         pages.truncate(MAX_SCENES);
         report.skip("scenes past 4,096 (left out)");
     }
-    let mut items = library_items(&contents);
     if items.len() > MAX_SYMBOLS {
         items.truncate(MAX_SYMBOLS);
         report.skip("library symbols past 20,000 (left out)");
@@ -161,12 +161,13 @@ pub(crate) fn import_limited(data: &[u8], max_converted: usize, max_edges: usize
     let mut doc = Document::default();
     doc.scenes.clear();
     doc.library.clear();
-    doc.stage = stage(&contents).unwrap_or_else(|| {
+    let found = if edition == Edition::FLASH8 { stage(&contents) } else { contents::stage_at(&contents).and_then(|at| stage_from(&contents, at)) };
+    doc.stage = found.unwrap_or_else(|| {
         report.skip("the stage's size, colour and frame rate (not found: the defaults are used)");
         Stage::default()
     });
     // The library's folders first (empty ones come across too, as in the XFL importer).
-    let folder_list = library::folders(&contents);
+    let folder_list = library::folders_in(&contents, edition);
     if folder_list.len() >= library::MAX_ITEMS {
         report.skip("library folders past the 16,384 an import reads (left out)");
     }
@@ -180,12 +181,13 @@ pub(crate) fn import_limited(data: &[u8], max_converted: usize, max_edges: usize
         report.keep("library folders");
     }
     let language = match library::script_version(&contents).as_deref() {
+        _ if edition.before_actionscript3() => Language::ActionScript1or2,
         Some("1" | "2") => Language::ActionScript1or2,
         // As the XFL importer: ActionScript 3.0 unless the file says otherwise.
         _ => Language::ActionScript3,
     };
     let mut streams_left = (data.len() as u64).saturating_mul(2);
-    let (bitmaps, sounds) = media(&file, &contents, &folders, &mut doc, &mut report, &mut streams_left, max_pixels);
+    let (bitmaps, sounds) = media(&Source { file: &file, contents: &contents, edition }, &folders, &mut doc, &mut report, &mut streams_left, max_pixels);
     // Symbols first, so instances can refer to any of them.
     let mut symbols: HashMap<u32, SymbolId> = HashMap::new();
     let mut ids = Vec::with_capacity(items.len());
@@ -255,6 +257,15 @@ pub(crate) fn import_limited(data: &[u8], max_converted: usize, max_edges: usize
     Ok((doc, report))
 }
 
+/// The document's scenes and its library's symbols.
+fn listed(contents: &[u8], edition: Edition) -> Result<(Vec<Page>, Vec<LibraryItem>), ImportError> {
+    if edition == Edition::FLASH8 {
+        return Ok((pages(contents)?, library_items(contents)));
+    }
+    let (scenes, symbols) = contents::pages(contents, edition);
+    Ok((scenes.into_iter().map(|p| Page { stream: p.stream, label: p.label }).collect(), symbols))
+}
+
 /// Puts a library item in its folder (when its entry names one `Contents` lists).
 fn place_in_folder(doc: &mut Document, folders: &HashMap<ItemId, String>, parent: Option<ItemId>, item: DocItem) {
     if let Some(path) = parent.and_then(|p| folders.get(&p))
@@ -264,15 +275,23 @@ fn place_in_folder(doc: &mut Document, folders: &HashMap<ItemId, String>, parent
     }
 }
 
+/// A file being imported: its container, its `Contents` and which version's that is.
+struct Source<'a> {
+    file: &'a Compound<'a>,
+    contents: &'a [u8],
+    edition: Edition,
+}
+
 /// The library's bitmaps and sounds (`Contents`' media items), their data decoded from their
 /// streams the way the XFL importer decodes the same payloads in `bin/` (`anicraft_flamedia`):
 /// a bitmap in Animate's own lossless layout, or a PNG or JPEG; a sound as raw 16-bit PCM of
 /// its item's format and sample count (it comes across as a WAV), or a WAV, Ogg Vorbis or MP3
 /// file. What doesn't decode is reported by name, with why.
-fn media(file: &Compound, contents: &[u8], folders: &HashMap<ItemId, String>, doc: &mut Document, report: &mut Report, streams_left: &mut u64, max_pixels: u64) -> (HashMap<u16, BitmapId>, HashMap<u16, SoundId>) {
+fn media(source: &Source, folders: &HashMap<ItemId, String>, doc: &mut Document, report: &mut Report, streams_left: &mut u64, max_pixels: u64) -> (HashMap<u16, BitmapId>, HashMap<u16, SoundId>) {
+    let &Source { file, contents, edition } = source;
     let streams: HashSet<String> = file.entries().iter().filter(|e| e.kind == crate::cfb::Kind::Stream).map(|e| e.path.clone()).collect();
     let (mut bitmaps, mut sounds) = (HashMap::new(), HashMap::new());
-    let (items, missing) = library::media_items(contents, |s| streams.contains(s));
+    let (items, missing) = library::media_items_in(contents, edition, |s| streams.contains(s));
     if items.len() + missing.len() >= library::MAX_ITEMS {
         report.skip("media past the 16,384 items an import reads (left out)");
     }
