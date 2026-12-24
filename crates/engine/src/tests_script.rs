@@ -182,10 +182,32 @@ navigateToURL(new URLRequest(\"x\"));"})).unwrap();
     // Names from other frames are listed; the text alone can't say whether they are there.
     let v = s.execute("script.check", &json!({"text": "score += bonus(2);"})).unwrap();
     assert_eq!((v["runs"].as_bool(), v["uses"].clone()), (Some(true), json!([{"name": "score", "line": 1, "column": 1, "call": false}, {"name": "bonus", "line": 1, "column": 10, "call": true}])));
-    let v = s.execute("script.check", &json!({"text": "stop();", "language": "actionscript1or2"})).unwrap();
+    let v = s.execute("script.check", &json!({"text": "stop();", "language": "other"})).unwrap();
     assert_eq!((v["runs"].as_bool(), v["problems"][0]["line"].as_u64()), (Some(false), Some(0)));
     assert!(s.execute("script.check", &json!({})).is_err());
     assert!(s.doc == before && s.undo_label().is_none());
+}
+
+/// Editing a script of an older movie keeps the Flash Player it was made for (ADR 0148).
+#[test]
+fn an_edited_script_keeps_its_flash_player_version() {
+    use anicraft_doc::{Document, actions::SourceScript};
+    use std::sync::Arc;
+    let mut s = Session::new(Document::default());
+    let layer = s.doc.timeline(0).layers[0].id.0;
+    let old = SourceScript::new(Language::ActionScript1or2, "var u;\ntrace(u + 1);").for_player(Some(5));
+    let k = &mut Arc::make_mut(&mut s.doc.timeline_mut(0).layers[0]).keyframes[0];
+    Arc::make_mut(k).script = Some(FrameScript::Source(Arc::new(old)));
+    let player = |s: &mut Session| s.execute("script.list", &json!({})).unwrap()["frames"][0]["player"].clone();
+    assert_eq!(player(&mut s), 5);
+    s.execute("script.set", &json!({"layer": layer, "frame": 0, "text": "var u;\ntrace(u + 2);"})).unwrap();
+    assert_eq!(player(&mut s), 5);
+    let saved = serde_json::to_string(&s.doc).unwrap();
+    let back: Document = serde_json::from_str(&saved).unwrap();
+    assert_eq!(back.timeline(0).layers[0].keyframes[0].script.as_ref().and_then(FrameScript::source).unwrap().player, Some(5));
+    // ActionScript 3.0 has no such difference.
+    s.execute("script.set", &json!({"layer": layer, "frame": 0, "text": "stop();", "language": "actionscript3"})).unwrap();
+    assert!(player(&mut s).is_null());
 }
 
 #[test]
@@ -391,4 +413,3 @@ fn fields_embed_glyph_outlines_in_the_html_export() {
     assert!(e.faces.is_empty() && e.summary[0]["state"] == "not installed", "{:?}", e.summary);
     std::fs::remove_dir_all(&dir).ok();
 }
-

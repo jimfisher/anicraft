@@ -204,7 +204,7 @@ function onTick(e:Event):void {
 * `getChildByName`, stage properties, sound and timers from scripts.
 * Text field events other than `Event.CHANGE`, and text formatting from scripts other than
   `htmlText`.
-* ActionScript 1.0 and 2.0, and scripts attached to instances in older documents.
+* Scripts attached to instances in older documents (`on (release)`, `onClipEvent`).
 * `navigateToURL` and other calls that reach outside the movie are ignored and noted in Output.
 
 ### How scripts fail safely
@@ -215,6 +215,44 @@ exactly as written, so nothing is lost and they go back out with your document.
 
 While the movie plays, an endless loop or an error (such as an instance that isn't there) stops
 only that script, with a line in Output; what it did before stays done and the movie plays on.
+
+## Frame scripts in ActionScript 1.0 and 2.0
+
+Flash documents from before Flash CS3 usually carry this older ActionScript. A frame script that
+stays within this subset runs in Test Movie and the HTML canvas export, exactly as it was written:
+
+* **Timeline control**: `stop`, `play`, `gotoAndPlay`, `gotoAndStop`, `nextFrame`, `prevFrame`,
+  `nextScene`, `prevScene` and `stopAllSounds`, here or on a clip (`_root.menu.play()`,
+  `_parent.stop()`, `with (hero) { … }`). With two values, `gotoAndPlay` takes the scene first.
+  `ifFrameLoaded` runs its block, as the whole movie is there from the start; a script that asks for
+  a frame or label the movie doesn't have, or works the frame out, doesn't run.
+* **Calls that leave the movie** (`getURL`, `fscommand`) are ignored and the rest of the script runs,
+  unless what is between their brackets calls a function or changes a variable.
+* **Logic**: variables (no `var` needed), `if`, `for`, `while` and `do`, functions, `trace`,
+  `random(n)`, `int`, `Number`, `String`, `Boolean`, the same `Math` functions as above, and the
+  older operators `<>`, `and`, `or`, `not`, `eq`, `ne`, `lt`, `gt`, `le`, `ge` and `add`.
+* **Other clips' variables**, read and set: `_root.score`, `hero.speed = 2`. A script that reads
+  one no frame script of the movie sets doesn't run, and says which.
+* **Loading checks**: `getBytesLoaded` and `getBytesTotal` are always equal, so a preloader goes
+  straight on. The number itself isn't a real size.
+* **Properties**: `_x`, `_y`, `_xscale`, `_yscale`, `_alpha`, `_rotation` and `_visible`; and to
+  read, `_name`, `_xmouse`, `_ymouse`, `_currentframe`, `_totalframes` and `_framesloaded`.
+
+Some things differ from Flash:
+
+* `_alpha` stays between 0 and 100. A script that waits for it to go below 0 never sees that.
+* Setting a property to something that isn't a number stops the script with a line in Output.
+* A script that reads a variable nothing sets doesn't run, and says which.
+* A function can be called before the playhead reaches the frame that declares it.
+
+A movie made for Flash Player 6 or earlier follows the rules of its time: a variable that isn't set
+counts as 0 in sums and as nothing in text, and upper and lower case are the same (except in
+instance names). AniCraft reads the version from a binary `.fla`; without one it goes by Flash
+Player 7.
+
+**Not yet**: functions of other clips, `switch`, arrays, objects, `tellTarget`, `Key`, `getTimer`,
+functions written in place (`onEnterFrame = function …`), and scripts on instances.
+Scripts on hidden layers don't run, though Flash ran them. Loading other movies isn't planned.
 
 ## In the HTML canvas export
 

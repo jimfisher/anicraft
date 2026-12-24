@@ -16,7 +16,7 @@
 
 use crate::actions::as3::ir::{Base, Function, ListenEvent, Place, Prop, Value};
 use crate::actions::as3::run::{self, Stop, World};
-use crate::actions::as3::{Compiled, Decls, MovieVars, Problem};
+use crate::actions::as3::{Compiled, Decls, MovieVars, Problem, SceneFrames};
 use crate::actions::{Action, ButtonEvent, EventHandler, FrameRef, FrameScript, PluginScript, Property, Seg, Target};
 use crate::eval::{Play, Work, evaluate_shown, evaluate_symbol, guide_walk};
 use crate::field::{Changed, Edit, Editor, FieldLook, FieldState, chars, fit, scroll_to_caret};
@@ -24,7 +24,7 @@ use crate::html_text::{self, RichStyles};
 use crate::sound::Started;
 use crate::{BlendMode, ColorTransform, DisplayList, Document, Element, ElementId, ElementKind, FIELD_GUTTER, Group, LayerKind, MAX_SYMBOL_DEPTH, Rgba, SoundSync, SymbolId, SymbolKind, TextBlock, TextField, TextKind, Timeline};
 use anicraft_geom::{Affine, Vec2};
-use std::collections::{BTreeMap, VecDeque};
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::sync::Arc;
 
 /// An instance's place in the movie: the element ids from the main timeline down to it (empty
@@ -1759,12 +1759,30 @@ pub fn decls_in(doc: &Document, which: TimelineRef, movie: &mut Option<Arc<Movie
             _ => Vec::new(),
         },
     };
-    let d = Decls::build(scripts.iter().copied());
+    let mut d = Decls::build(scripts.iter().copied());
+    if scripts.iter().any(|c| !c.loaded.is_empty()) {
+        d.timelines = Some(scene_frames(doc, which));
+    }
     if !scripts.iter().any(|c| d.asks_movie(c)) {
         return d;
     }
     let movie = movie.get_or_insert_with(|| Arc::new(movie_vars(doc)));
     d.with_movie(movie.clone())
+}
+
+/// The frames and labels of the main timeline, scene by scene, and before it those of the clip
+/// `which` (one scene without a name).
+fn scene_frames(doc: &Document, which: TimelineRef) -> Vec<Vec<SceneFrames>> {
+    let of = |name: &str, tl: &Timeline| {
+        let labels: BTreeSet<String> = tl.layers.iter().flat_map(|l| &l.keyframes).filter(|k| !k.label.is_empty()).map(|k| k.label.clone()).collect();
+        SceneFrames { name: name.to_string(), frames: tl.frame_count(), labels }
+    };
+    let main = doc.scenes.iter().map(|s| of(&s.name, &s.timeline)).collect();
+    let clip = match which {
+        TimelineRef::Root => None,
+        TimelineRef::Symbol(id) => doc.symbol(id).map(|s| vec![of("", &s.timeline)]),
+    };
+    clip.into_iter().chain([main]).collect()
 }
 
 /// Every variable the movie's scripts set (ADR 0148): a script may read another timeline's

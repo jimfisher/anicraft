@@ -811,7 +811,8 @@ trace(n);]]></script></Actionscript><elements><DOMSymbolInstance libraryItemName
     let linkage: Vec<Option<(&str, &str)>> = d.library.iter().map(|s| s.linkage.as_ref().map(|l| (l.class.as_str(), l.base.as_str()))).collect();
     assert_eq!(linkage, [Some(("com.example.Hero", "flash.display.MovieClip")), Some(("oldClip", "")), None, None]);
     let kept: Vec<(&str, usize)> = report.kept.iter().map(|(k, n)| (k.as_str(), *n)).collect();
-    assert_eq!(kept, [("document class", 1), ("frame scripts in ActionScript 1.0 & 2.0", 1), ("linkage classes", 2)]);
+    assert_eq!(kept, [("document class", 1), ("linkage classes", 2)]);
+    assert_eq!(report.runs.get("frame scripts in ActionScript 1.0 & 2.0"), Some(&1), "it is in the subset that runs");
     assert_eq!(report.skipped.get("linkage classes that aren't class names (left out)"), Some(&1));
     assert_eq!(report.skipped.get("linkage classes on bitmaps and sounds (left out)"), Some(&1));
     assert_eq!(report.skipped.get("scripts on instances (left out; frame scripts are kept)"), Some(&1));

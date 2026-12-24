@@ -555,16 +555,20 @@ impl Language {
 }
 
 /// A script kept verbatim with the document (ADR 0013 tier 1): its text exactly as written,
-/// and its language. AniCraft shows and edits it, and runs it when it is in the ActionScript 3.0
-/// subset ([`SourceScript::compiled`], tier 2).
+/// and its language. AniCraft shows and edits it, and runs it when it is in the subset of its
+/// language that runs ([`SourceScript::compiled`], tier 2).
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SourceScript {
     #[serde(default)]
     pub language: Language,
     #[serde(default)]
     pub text: String,
+    /// The Flash Player the script's movie was published for, when the file said: ActionScript
+    /// 1.0 and 2.0 changed with it (ADR 0148).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub player: Option<u8>,
     /// The script compiled, made the first time it is asked for. A pure function of the
-    /// language and text, so it is never saved and never compared.
+    /// language, player and text, so it is never saved and never compared.
     #[serde(skip)]
     compiled: CompileCache,
 }
@@ -599,7 +603,12 @@ impl std::fmt::Debug for CompileCache {
 
 impl SourceScript {
     pub fn new(language: Language, text: impl Into<String>) -> SourceScript {
-        SourceScript { language, text: text.into(), compiled: CompileCache::default() }
+        SourceScript { language, text: text.into(), player: None, compiled: CompileCache::default() }
+    }
+
+    /// The same script, from a movie published for Flash Player `player`.
+    pub fn for_player(self, player: Option<u8>) -> SourceScript {
+        SourceScript { player, compiled: CompileCache::default(), ..self }
     }
 
     /// The script compiled to actions (ADR 0013 tier 2), or the problems that keep it from
@@ -608,8 +617,8 @@ impl SourceScript {
     pub fn compiled(&self) -> &CompileResult {
         self.compiled.0.get_or_init(|| match self.language {
             Language::ActionScript3 => as3::compile(&self.text),
-            Language::ActionScript1or2 => Err(vec![as3::Problem::whole("ActionScript 1.0 and 2.0 don't run; AniCraft runs a subset of ActionScript 3.0")]),
-            Language::Other => Err(vec![as3::Problem::whole("scripts in other languages don't run; AniCraft runs a subset of ActionScript 3.0")]),
+            Language::ActionScript1or2 => as2::compile(&self.text, self.player),
+            Language::Other => Err(vec![as3::Problem::whole("scripts in other languages don't run; AniCraft runs subsets of ActionScript 1.0, 2.0 and 3.0")]),
         })
     }
 
@@ -634,7 +643,7 @@ impl SourceScript {
 
 /// What runs when the playhead enters a keyframe: a list of actions, a plug-in's entry point
 /// (a frame script), or a script kept verbatim (ADR 0013 tier 1), which runs when it is in the
-/// ActionScript 3.0 subset (tier 2). One field keeps "one of these" true by construction.
+/// subset of ActionScript that runs (tier 2). One field keeps "one of these" true by construction.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum FrameScript {
@@ -824,8 +833,10 @@ mod tests {
         assert_eq!(back, s);
         assert_eq!(back.source().unwrap().text, text, "byte for byte");
         assert_eq!(s.describe(), "Script in ActionScript 3.0 (3 lines), runs");
-        let other = FrameScript::Source(Arc::new(SourceScript::new(Language::ActionScript1or2, "stop();")));
-        assert_eq!(other.describe(), "Script in ActionScript 1.0 & 2.0 (1 line), kept, not run");
+        let old = FrameScript::Source(Arc::new(SourceScript::new(Language::ActionScript1or2, "stop();")));
+        assert_eq!(old.describe(), "Script in ActionScript 1.0 & 2.0 (1 line), runs");
+        let other = FrameScript::Source(Arc::new(SourceScript::new(Language::Other, "stop();")));
+        assert_eq!(other.describe(), "Script in Other language (1 line), kept, not run");
         assert!(s.actions().is_empty() && !s.needs_repair());
         // The language defaults to ActionScript 3.0; unknown ones are refused.
         let d: SourceScript = serde_json::from_value(json!({"text": "x"})).unwrap();

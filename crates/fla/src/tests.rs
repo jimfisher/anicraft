@@ -1627,7 +1627,7 @@ fn texts_bitmaps_buttons_sounds_scripts_and_hints_come_in_on_their_keyframes() {
     assert!((points[0].at - 1.0).abs() < 1e-9 && points[0].left == 1.0 && points[0].right == 0.5, "{points:?}");
     let Some(FrameScript::Source(script)) = &k.script else { panic!("a frame script: {:?}", k.script) };
     assert_eq!((script.text.as_str(), script.language), ("gotoAndPlay(1);\r\n", Language::ActionScript1or2));
-    assert_eq!(report.kept.get("frame scripts in ActionScript 1.0 & 2.0"), Some(&1), "{:?}", report.kept);
+    assert_eq!(report.runs.get("frame scripts in ActionScript 1.0 & 2.0"), Some(&1), "{:?}", report.runs);
     assert!(!report.skipped.contains_key("sound in and out points (played whole)"));
     // The shape tween's hints, start and end, in pixels, `a` first.
     let hints = &tl.layers[2].keyframes[0].hints;
@@ -1697,6 +1697,17 @@ fn library_folders_nest_by_their_parents_and_a_loop_stays_at_the_root() {
     assert_eq!(paths.get(&(1, 1)).map(String::as_str), Some("a"), "a looping folder sits at the root");
     assert_eq!(paths.get(&(2, 2)).map(String::as_str), Some("b"));
     assert_eq!(super::library::script_version(&media_contents()).as_deref(), Some("2"));
+}
+
+#[test]
+fn the_flash_player_a_file_publishes_for_is_read() {
+    use super::library::player_version;
+    let wide = [vec![0, 9], cstr("Vector::Version"), cstr("7"), cstr("Vector::Other")].concat();
+    assert_eq!(player_version(&wide), Some(7));
+    // Another key that only starts the same, no number, and no key.
+    for bytes in [[cstr("Vector::VersionString"), cstr("5")].concat(), [cstr("Vector::Version"), cstr("x")].concat(), vec![15], vec![]] {
+        assert_eq!(player_version(&bytes), None);
+    }
 }
 
 #[test]

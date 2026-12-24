@@ -1,6 +1,6 @@
 # ADR 0148: Running ActionScript 1.0 and 2.0 from source
 
-* Status: proposed (2026-12-22). The language is built; the players don't run it yet.
+* Status: accepted (2026-12-23). Stages 1 and 2 are built.
 * Relates to: ADR 0013 (ActionScript compatibility), ADR 0052 (small logic), ADR 0120 (binary
   `.fla` files), backlog P-031, #293. ADR 0143 (the script language is the document's, not merged yet)
   decides where the language is stored; this ADR works with or without it.
@@ -9,8 +9,8 @@
 
 Documents from before Flash CS3 usually carry ActionScript 1.0 or 2.0, and later ones may. AniCraft
 opens binary `.fla` files in Flash 8's format; those of Flash MX 2004 and earlier are refused (#289).
-In the files that open, frame scripts are kept but none in ActionScript 1.0 or 2.0 runs:
-`SourceScript::compiled` refuses `ActionScript1or2` whole. A movie with a `stop()` plays straight
+In the files that open, frame scripts were kept but, before this ADR, none in ActionScript 1.0 or 2.0 ran:
+`SourceScript::compiled` refused `ActionScript1or2` whole. A movie with a `stop()` played straight
 past it. #293 asks for these scripts to run.
 
 The simplest of these scripts only steer the timeline (`play`, `stop`, `gotoAndPlay`). Others add
@@ -59,10 +59,12 @@ variables, `if`, clip properties and `Math.random`, and some ask the loader how 
 * A frame number `ifFrameLoaded` names may be anywhere in the movie, as all of it is loaded, not only
   in the script's own scene. Inside `with` another clip it is refused.
 * `random(n)`, `int`, `Number`, `String`, `Boolean` and `newline` were added to stage 2.
-* **Player versions.** `as3::ir::Rules` holds what changed with version 7. Up to 6,
+* **Player versions.** A script keeps the Flash Player its movie was published for
+  (`SourceScript::player`), and `as3::ir::Rules` holds what changed with version 7. Up to 6,
   `undefined` is 0 in sums and nothing in text, text is true when it is a number other than 0, and
-  upper and lower case are one. When the version isn't known the rules are
-  those of 7, and names that differ only in case don't run. Instance names are always matched as written.
+  upper and lower case are one. The importer reads the version from the `Version` publish setting
+  of a binary `.fla`. When the version isn't known (XFL, a script typed here) the rules are those of
+  7, and names that differ only in case don't run. Instance names are always matched as written.
 * **Other clips' variables** (`_root.score`, `hero.speed`) are read and set. One that no frame script
   of the movie sets is most likely set by a script that was left out, so reading it is a problem, not
   `undefined`. Members that clips and text fields have had since Flash Player 6 (`text`, `enabled`,

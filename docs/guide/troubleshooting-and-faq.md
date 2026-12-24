@@ -277,7 +277,8 @@ WebP, Lottie, sprite sheets, SVG and PNG frames and sequences, and audio as WAV.
 
 Partly. Frame scripts in ActionScript 3.0 that control the timeline (stop, play, go to a frame or
 label), respond to mouse and keyboard events, and use simple logic run in Test Movie and the HTML
-canvas export. Scripts that use more than that are kept with the document but don't run, and the
+canvas export. So do frame scripts in ActionScript 1.0 and 2.0 that keep to timeline control and
+simple logic. Scripts that use more than that are kept with the document but don't run, and the
 Actions panel says why. See [Interactivity](interactivity.md).
 
 ### Which systems does it run on?

@@ -119,6 +119,8 @@ struct Ctx<'a> {
     faces: &'a mut Faces,
     /// The language frame scripts are written in.
     language: Language,
+    /// The Flash Player it publishes for, for scripts of the older language (ADR 0148).
+    player: Option<u8>,
     /// Objects the document's mapping may still convert ([`MAX_CONVERTED`]).
     left: &'a mut usize,
     /// Shape edges the document's mapping may still rebuild ([`MAX_EDGES_BUILT`]).
@@ -186,6 +188,7 @@ pub(crate) fn import_limited(data: &[u8], max_converted: usize, max_edges: usize
         // As the XFL importer: ActionScript 3.0 unless the file says otherwise.
         _ => Language::ActionScript3,
     };
+    let player = library::player_version(&contents).filter(|_| language == Language::ActionScript1or2);
     let mut streams_left = (data.len() as u64).saturating_mul(2);
     let (bitmaps, sounds) = media(&Source { file: &file, contents: &contents, edition }, &folders, &mut doc, &mut report, &mut streams_left, max_pixels);
     // Symbols first, so instances can refer to any of them.
@@ -203,7 +206,7 @@ pub(crate) fn import_limited(data: &[u8], max_converted: usize, max_edges: usize
     for (item, &id) in items.iter().zip(&ids) {
         let timeline = match read_stream(&file, &item.stream, &mut streams_left) {
             Ok(bytes) => {
-                let mut ctx = Ctx { doc: &mut doc, report: &mut report, symbols: &symbols, bitmaps: &bitmaps, sounds: &sounds, fonts, faces: &mut faces, language, left: &mut left, edges_left: &mut edges_left };
+                let mut ctx = Ctx { doc: &mut doc, report: &mut report, symbols: &symbols, bitmaps: &bitmaps, sounds: &sounds, fonts, faces: &mut faces, language, player, left: &mut left, edges_left: &mut edges_left };
                 library_timeline(&bytes, &item.label, &mut ctx)
             }
             Err(why) => {
@@ -229,7 +232,7 @@ pub(crate) fn import_limited(data: &[u8], max_converted: usize, max_edges: usize
         match read_stream(&file, &page.stream, &mut streams_left) {
             Ok(bytes) => match archive::parse(&bytes) {
                 Ok(graph) => {
-                    let mut ctx = Ctx { doc: &mut doc, report: &mut report, symbols: &symbols, bitmaps: &bitmaps, sounds: &sounds, fonts, faces: &mut faces, language, left: &mut left, edges_left: &mut edges_left };
+                    let mut ctx = Ctx { doc: &mut doc, report: &mut report, symbols: &symbols, bitmaps: &bitmaps, sounds: &sounds, fonts, faces: &mut faces, language, player, left: &mut left, edges_left: &mut edges_left };
                     timeline = build_timeline(&graph, &mut ctx);
                 }
                 Err(_) => {
@@ -547,9 +550,9 @@ fn keyframe(graph: &Graph, frame: &archive::FrameRec, start: u32, duration: u32,
 }
 
 /// A frame script, exactly as written, in the document's language: kept (ADR 0013 tier 1), as
-/// the XFL importer keeps `<Actionscript>`; nothing here runs it.
+/// the XFL importer keeps `<Actionscript>`, and run by the player when it is in the subset.
 fn frame_script(text: &str, ctx: &mut Ctx) -> Option<FrameScript> {
-    let script = SourceScript::new(ctx.language, text);
+    let script = SourceScript::new(ctx.language, text).for_player(ctx.player);
     if script.check().is_err() {
         ctx.report.skip("frame scripts over 1 MiB (left out)");
         return None;

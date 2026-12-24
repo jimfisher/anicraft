@@ -23,10 +23,10 @@ use std::sync::Arc;
 pub fn specs() -> Vec<CommandSpec> {
     let c = |id, label, menu, shortcut, params, mutates, run| CommandSpec { id, label, menu, shortcut, params, mutates, run };
     vec![
-        c("script.set", "Set Frame Script", "", None, "{text?: the script, verbatim (\"\" clears; at most 1 MiB), language?: actionscript3|actionscript1or2|other (default: the script's, else actionscript3), symbol?: id, layer?, frame?} keeps a script on the keyframe at the frame (it replaces actions there); ActionScript 3.0 in the subset runs in Test Movie and the HTML export, the rest is kept and not run (`runs`, `problems` say which)", true, set as crate::RunFn),
+        c("script.set", "Set Frame Script", "", None, "{text?: the script, verbatim (\"\" clears; at most 1 MiB), language?: actionscript3|actionscript1or2|other (default: the script's, else actionscript3), symbol?: id, layer?, frame?} keeps a script on the keyframe at the frame (it replaces actions there); ActionScript in the subset of its language runs in Test Movie and the HTML export, the rest is kept and not run (`runs`, `problems` say which)", true, set as crate::RunFn),
         c("script.clear", "Clear Frame Script", "", None, "{symbol?, layer?, frame?} removes the keyframe's kept script (actions are left alone: actions.clear)", true, clear),
         c("script.list", "List Frame Scripts", "", None, "{text?: bool (default true)} every kept script in every scene and symbol, with its text, whether it runs and its problems, plus symbol linkage classes and the document class", false, list),
-        c("script.check", "Check Frame Script", "", None, "{text: the script, language?: actionscript3|actionscript1or2|other (default actionscript3)} whether it would run (the ActionScript 3.0 subset, ADR 0013), its problems with line and column, what is ignored, the names it takes from other frames of its timeline (`uses`), and what it compiles to (`steps`, `program`); changes nothing", false, check),
+        c("script.check", "Check Frame Script", "", None, "{text: the script, language?: actionscript3|actionscript1or2|other (default actionscript3)} whether it would run (the ActionScript subsets, ADR 0013 and ADR 0148), its problems with line and column, what is ignored, the names it takes from other frames of its timeline (`uses`), and what it compiles to (`steps`, `program`); changes nothing", false, check),
         c("script.set_class", "Set Script Class", "", None, "{symbol?: id (default: the document), class: dotted class name (\"\" clears), base?: the class it extends} sets a symbol's linkage class, or the document class; kept as text, not run", true, set_class),
     ]
 }
@@ -122,7 +122,10 @@ fn set(s: &mut Session, p: &Value) -> Result<Value> {
         }
         return Ok(json!({"layer": lid.0, "keyframe": k.start, "cleared": u32::from(cleared)}));
     }
-    let script = SourceScript::new(lang.or(old.map(|o| o.language)).unwrap_or_default(), text);
+    // A script of the older language stays one of the movie's Flash Player version (ADR 0148).
+    let player = old.as_ref().and_then(|o| o.player);
+    let language = lang.or(old.map(|o| o.language)).unwrap_or_default();
+    let script = SourceScript::new(language, text).for_player(player.filter(|_| language == Language::ActionScript1or2));
     script.check().map_err(EngineError::Param)?;
     let mut out = json!({"layer": lid.0, "keyframe": k.start, "language": script.language.key(), "lines": script.lines(), "bytes": script.text.len(), "replaced": if before == json!("script") { Value::Null } else { before }});
     let script = Arc::new(script);
@@ -158,6 +161,9 @@ fn list(s: &mut Session, p: &Value) -> Result<Value> {
                 }
                 if with_text {
                     v["text"] = json!(src.text);
+                }
+                if let Some(player) = src.player {
+                    v["player"] = json!(player);
                 }
                 if let (Some(o), Some(e)) = (v.as_object_mut(), at.as_object()) {
                     o.extend(e.clone());

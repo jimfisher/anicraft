@@ -498,10 +498,76 @@ fn a_script_outside_the_subset_does_not_run_at_all() {
     let s = run(&d, 3);
     assert!(s.state.root.playing && s.output.is_empty(), "nothing of it ran: {:?}", s.output);
     assert_eq!(s.state.root.frame, 3);
-    // In ActionScript 1.0 & 2.0 nothing runs either.
+    // Nor does a script in a language AniCraft doesn't run.
     let mut d2 = doc(vec![layer(1, vec![kf(0, 10, vec![], vec![], "")])], vec![]);
-    Arc::make_mut(&mut Arc::make_mut(&mut d2.timeline_mut(0).layers[0]).keyframes[0]).script = Some(FrameScript::Source(Arc::new(crate::actions::SourceScript::new(crate::actions::Language::ActionScript1or2, "stop();"))));
+    Arc::make_mut(&mut Arc::make_mut(&mut d2.timeline_mut(0).layers[0]).keyframes[0]).script = Some(FrameScript::Source(Arc::new(crate::actions::SourceScript::new(crate::actions::Language::Other, "stop();"))));
     assert!(run(&d2, 2).state.root.playing);
+}
+
+/// A keyframe with an ActionScript 1.0 or 2.0 script.
+fn as2(mut k: Arc<Keyframe>, src: &str) -> Arc<Keyframe> {
+    Arc::make_mut(&mut k).script = Some(FrameScript::Source(Arc::new(crate::actions::SourceScript::new(crate::actions::Language::ActionScript1or2, src))));
+    k
+}
+
+#[test]
+fn an_actionscript_2_loop_in_a_clip_moves_the_clip_that_holds_it_towards_the_pointer() {
+    // `dot` holds an unnamed clip whose three frames set up, chase and loop.
+    let chaser = symbol(100, SymbolKind::MovieClip, vec![layer(11, vec![
+        as2(kf(0, 1, vec![], vec![], ""), "px = _parent._x;"),
+        as2(kf(1, 1, vec![], vec![], "chase"), "goal = _root._xmouse;\nif (goal <> px) {\n  px = px + (goal - px) / 2;\n  _parent._x = px;\n}"),
+        as2(kf(2, 1, vec![], vec![], ""), "gotoAndPlay(\"chase\");"),
+    ])]);
+    let dot = symbol(101, SymbolKind::MovieClip, vec![layer(12, vec![kf(0, 1, vec![inst(13, 100, "", 0.0, 0.0, vec![])], vec![], "")])]);
+    let d = doc(vec![layer(1, vec![kf(0, 1, vec![inst(3, 101, "dot", 40.0, 0.0, vec![])], vec![], "")])], vec![chaser, dot]);
+    let x = |s: &PlayerState| s.props.get(&vec![ElementId(3)]).and_then(|p| p.x);
+    let mut s = start(&d, &mut NoScripts);
+    assert_eq!(x(&s.state), None);
+    let mut seen = Vec::new();
+    for i in 0..5 {
+        let events: &[Event] = if i == 0 { &[Event::Move(Vec2::new(80.0, 0.0))] } else { &[] };
+        s = step(&d, &s.state, events, &mut NoScripts);
+        assert!(s.output.is_empty(), "{:?}", s.output);
+        seen.push(x(&s.state));
+    }
+    assert_eq!(seen, [Some(20.0), Some(50.0), Some(65.0), Some(72.5), Some(76.25)], "half way there once a frame, to 0 before the pointer moves");
+}
+
+#[test]
+fn an_actionscript_2_clip_shares_variables_with_the_main_timeline() {
+    let reader = symbol(100, SymbolKind::MovieClip, vec![layer(11, vec![as2(kf(0, 1, vec![], vec![], ""), "trace(_root.score);\ntrace(given);\n_root.back = given + 1;")])]);
+    let main = |src: &str| doc(vec![layer(1, vec![as2(kf(0, 1, vec![inst(3, 100, "pad", 0.0, 0.0, vec![])], vec![], ""), src), as2(kf(1, 1, vec![], vec![], ""), "trace(back);\nstop();")])], vec![reader.clone()]);
+    // `given` is the clip's though only the main timeline sets it; `back` the other way round.
+    let d = main("score = 7;\npad.given = 2;");
+    let s = start(&d, &mut NoScripts);
+    assert_eq!(s.output, ["7", "2"]);
+    assert_eq!(step(&d, &s.state, &[], &mut NoScripts).output, ["3"]);
+    // One that no script of the movie sets is said, and the script doesn't run.
+    let d = main("pad.given = 2;");
+    let c = timeline_scripts(&d.library[0].timeline);
+    let why = link_problems(&d, TimelineRef::Symbol(SymbolId(100)), c[0].2);
+    assert_eq!(why.iter().map(ToString::to_string).collect::<Vec<_>>(), ["line 1, column 7: `score` of another clip is read, but no frame script of the movie sets it"]);
+    assert!(start(&d, &mut NoScripts).output.is_empty());
+}
+
+#[test]
+fn an_actionscript_2_preloader_runs_only_for_a_frame_the_movie_has() {
+    // Three frames, the last labelled `end`.
+    let movie = |frame: &str| doc(vec![layer(1, vec![as2(kf(0, 2, vec![], vec![], ""), &format!("ifFrameLoaded ({frame}) {{ trace(\"loaded\"); }}")), kf(2, 1, vec![], vec![], "end")])], vec![]);
+    for there in ["3", "\"end\""] {
+        assert_eq!(start(&movie(there), &mut NoScripts).output, ["loaded"], "{there}");
+    }
+    for (missing, why) in [("4", "frame 4"), ("\"fin\"", "“fin”")] {
+        let d = movie(missing);
+        assert!(start(&d, &mut NoScripts).output.is_empty(), "{missing}");
+        let c = timeline_scripts(&d.scenes[0].timeline);
+        let problems = link_problems(&d, TimelineRef::Root, c[0].2);
+        assert!(problems.len() == 1 && problems[0].message.contains(why), "{missing}: {problems:?}");
+    }
+    // A preloader in a clip waits for the main timeline's frames.
+    let bar = symbol(100, SymbolKind::MovieClip, vec![layer(11, vec![as2(kf(0, 1, vec![], vec![], ""), "ifFrameLoaded (\"end\") { trace(\"clip\"); }")])]);
+    let d = doc(vec![layer(1, vec![kf(0, 2, vec![inst(3, 100, "bar", 0.0, 0.0, vec![])], vec![], ""), kf(2, 1, vec![], vec![], "end")])], vec![bar]);
+    assert_eq!(start(&d, &mut NoScripts).output, ["clip"]);
 }
 
 #[test]

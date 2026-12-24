@@ -192,8 +192,8 @@ Animate document are always kept with it. One that uses more than the subset doe
 (never halfway), and the Actions panel shows each problem with its line.
 
 The Actions panel also offers a simple list of actions, so you can stop a movie or make a button
-go to a frame without writing code. Not yet: arrays, objects, `switch`, string methods,
-ActionScript 1.0 and 2.0, and scripts placed on instances. See [Interactivity](interactivity.md).
+go to a frame without writing code. A smaller subset of ActionScript 1.0 and 2.0
+runs too. Not yet: arrays, objects, `switch`, string methods, and scripts placed on instances. See [Interactivity](interactivity.md).
 
 ### Files, Test Movie and publishing
 

@@ -924,6 +924,76 @@ fn the_js_player_runs_small_logic_like_the_rust_player() {
 }
 
 #[test]
+fn the_js_player_runs_actionscript_1_and_2_like_the_rust_player() {
+    use anicraft_doc::actions::{Language, SourceScript};
+    let as2 = |k: &mut Arc<Keyframe>, src: &str| Arc::make_mut(k).script = Some(FrameScript::Source(Arc::new(SourceScript::new(Language::ActionScript1or2, src))));
+    let mut d = fixture();
+    let l1 = Arc::make_mut(&mut d.timeline_mut(0).layers[0]);
+    as2(&mut l1.keyframes[0], "count = 0;\nfunction bump(by, more) { count += by; return more; }\ntrace(\"start \" + bump(2) + \" \" + count + \" \" + _currentframe + \"/\" + _totalframes + \" \" + _framesloaded);\nif (count <> 3 and not (count > 5)) {\n  with (knob) { _alpha = 40; _x += 5; _xscale = 55; }\n}\ntrace(knob._alpha + \" \" + knob._xscale + \" \" + knob._x + \" \" + knob._name);\ntrace(10 lt 9);\ntrace(1 add 2);\ntrace(random(10) < 10);\nstopAllSounds();");
+    as2(&mut l1.keyframes[1], "count++;\nknob._alpha -= 10;\ntrace(\"frame 2: \" + count + \" \" + knob._alpha + \" \" + _root._xmouse);\ntrace(ghost._x);");
+    as2(&mut l1.keyframes[2], "ifFrameLoaded (1) { gotoAndPlay(1); }");
+    let door = Arc::make_mut(&mut d.library[0]);
+    as2(&mut Arc::make_mut(&mut door.timeline.layers[0]).keyframes[0], "_parent.knob._rotation += 5;\ntrace(\"door \" + _parent.knob._rotation + \" \" + (_parent == _root));");
+    let m = movie(&d, &HtmlOptions::default());
+    assert_eq!(m.report.get(KEPT_SCRIPTS), None, "every script runs: {:?}", m.report);
+    let mut script: Vec<(Vec<Event>, Vec<Event>)> = vec![(vec![Event::Move(at(100.0, 90.0))], vec![])];
+    script.extend((0..40).map(|_| (vec![], vec![])));
+    let lines = compare(&d, &script);
+    for want in ["start undefined 2 1/33 33", "40 55 105 knob", "true", "12", "frame 2: 3 30 100", "door 5 true"] {
+        assert!(lines.iter().any(|l| l == want), "never wrote {want:?}: {lines:?}");
+    }
+    assert!(lines.iter().filter(|l| l.starts_with("start ")).count() > 1, "it went round: {lines:?}");
+}
+
+/// ActionScript 1.0 and 2.0 changed with Flash Player 7 (ADR 0148), and both players follow the
+/// version the movie was published for.
+#[test]
+fn both_players_follow_the_flash_player_a_script_was_published_for() {
+    use anicraft_doc::actions::{Language, SourceScript};
+    let run = |player: u8| {
+        let as2 = |k: &mut Arc<Keyframe>, src: &str| Arc::make_mut(k).script = Some(FrameScript::Source(Arc::new(SourceScript::new(Language::ActionScript1or2, src).for_player(Some(player)))));
+        let mut d = fixture();
+        let l1 = Arc::make_mut(&mut d.timeline_mut(0).layers[0]);
+        as2(&mut l1.keyframes[0], "var u;\ntrace(u + 1);\ntrace(\"[\" + u + \"]\");\ntrace(u < 5);\ntrace(u == 0);\ntrace(\"yes\" ? \"true\" : \"false\");\ntrace(!\"2\" || \"\");\ntrace(Boolean(\"no\") + \" \" + Number(u) + \" \" + int(-3000000000.7) + \" \" + -u);\nu++;\ntrace(u);\ntrace(\"a\" + newline + \"b\");\nscore = 5;");
+        as2(&mut l1.keyframes[1], "score += u;\ntrace(\"score \" + score);\ntrace(knob.lit);\nknob.lit = 1;\nknob._rotation = 450;\ntrace(knob._rotation);\nghost.lit = 2;\ntrace(ghost.lit);\ntrace(getBytesLoaded() / _root.getBytesTotal());");
+        as2(&mut l1.keyframes[2], "gotoAndPlay(1);");
+        let door = Arc::make_mut(&mut d.library[0]);
+        as2(&mut Arc::make_mut(&mut door.timeline.layers[0]).keyframes[0], "trace(\"door reads \" + _root.score);\n_root.score += 10;\n_parent.tally = _root.score;\ntrace(_parent.tally);\nthis.mine = 3;\ntrace(mine);");
+        let m = movie(&d, &HtmlOptions::default());
+        assert_eq!(m.report.get(KEPT_SCRIPTS), None, "every script runs: {:?}", m.report);
+        compare(&d, &(0..12).map(|_| (vec![], vec![])).collect::<Vec<_>>())
+    };
+    let has = |lines: &[String], want: &[&str]| {
+        for w in want {
+            assert!(lines.iter().any(|l| l == w), "never wrote {w:?}: {lines:?}");
+        }
+    };
+    let (old, new) = (run(5), run(7));
+    has(&old, &["1", "[]", "false 0 -3000000000 0", "score 26", "a\nb", "90", "3"]);
+    has(&new, &["NaN", "[undefined]", "true NaN -3000000000 NaN", "score NaN", "a\nb", "90", "3"]);
+    for lines in [&old, &new] {
+        assert!(lines.iter().any(|l| l.starts_with("Set `lit` (ghost): no instance")), "{lines:?}");
+        assert!(lines.iter().any(|l| l.starts_with("Line 8: no instance named")), "{lines:?}");
+    }
+}
+
+#[test]
+fn stop_all_sounds_stops_the_movies_sounds_in_both_players() {
+    use anicraft_doc::actions::{Language, SourceScript};
+    let mut d = Document::default();
+    let id = 60;
+    let wav = anicraft_doc::audio::wav::encode(8000, 1, &[0.0; 80], anicraft_doc::audio::wav::Bits::Int16);
+    d.sounds.push(Arc::new(anicraft_doc::Sound::from_data(anicraft_doc::SoundId(id), "beep", wav).unwrap()));
+    let k = Arc::make_mut(&mut d.timeline_mut(0).layers[0]).keyframe_mut(0).unwrap();
+    k.sound = Some(anicraft_doc::FrameSound::new(anicraft_doc::SoundId(id)));
+    k.script = Some(FrameScript::Source(Arc::new(SourceScript::new(Language::ActionScript1or2, "stopAllSounds();"))));
+    let s = start(&d, &mut NoScripts);
+    assert_eq!(s.sounds.iter().map(|x| (x.sound.sound.0, x.sound.sync)).collect::<Vec<_>>(), [(id, anicraft_doc::SoundSync::Stop)]);
+    let mut js = Js::new(&movie(&d, &HtmlOptions::default()));
+    assert_eq!(js.eval("P.start().sounds"), json!([[0, "stop", 1, false, 1, 1, null]]));
+}
+
+#[test]
 fn the_js_player_draws_random_numbers_like_the_rust_player() {
     // The seeded generator, number for number, at several seeds.
     for seed in [0u64, 1, 7, 0xdead_beef, u64::from(u32::MAX) + 5] {

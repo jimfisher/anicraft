@@ -359,12 +359,21 @@ fn media_at(contents: &[u8], at: usize, edition: Edition, declared: Option<Media
     }
 }
 
-/// The document's `ActionScriptVersion` publish setting (`"2"`), from the `Vector::` key and
-/// value strings `Contents` holds.
+/// The document's `ActionScriptVersion` publish setting (`"2"`).
 pub fn script_version(contents: &[u8]) -> Option<String> {
-    let key: Vec<u8> = "Vector::ActionScriptVersion".encode_utf16().flat_map(u16::to_le_bytes).collect();
-    let mut needle = vec![0xFF, 0xFE, 0xFF, 27];
-    needle.extend_from_slice(&key);
+    setting(contents, "Vector::ActionScriptVersion")
+}
+
+/// The Flash Player the document publishes for (its `Version` publish setting: `7` is
+/// Flash Player 7).
+pub fn player_version(contents: &[u8]) -> Option<u8> {
+    setting(contents, "Vector::Version")?.parse().ok().filter(|v| *v > 0)
+}
+
+/// A publish setting, from the key and value strings `Contents` holds.
+fn setting(contents: &[u8], key: &str) -> Option<String> {
+    let mut needle = vec![0xFF, 0xFE, 0xFF, u8::try_from(key.len()).ok()?];
+    needle.extend(key.encode_utf16().flat_map(u16::to_le_bytes));
     let at = contents.windows(needle.len()).position(|w| w == needle.as_slice())?;
     let (value, _) = crate::text::cstring(contents, at.checked_add(needle.len())?).ok()?;
     Some(value.trim().chars().take(16).collect())

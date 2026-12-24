@@ -528,7 +528,7 @@ fn compiles_once_per_script() {
     assert!(s.runs());
     let c = s.clone();
     assert_eq!(c, s);
-    assert!(!crate::SourceScript::new(crate::Language::ActionScript1or2, "stop();").runs());
+    assert!(!crate::SourceScript::new(crate::Language::Other, "stop();").runs());
 }
 
 #[test]

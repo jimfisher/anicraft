@@ -852,7 +852,7 @@ fn apply(tl: &mut Timeline, hits: &[Hit], q: &Query, with: &With, only: Option<u
                     t.skipped += 1;
                     t.note("a script would be too long".into());
                 } else {
-                    k.script = Some(FrameScript::Source(Arc::new(SourceScript::new(src.language, n))));
+                    k.script = Some(FrameScript::Source(Arc::new(SourceScript::new(src.language, n).for_player(src.player))));
                     t.replaced += 1;
                 }
             }

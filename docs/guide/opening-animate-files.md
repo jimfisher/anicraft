@@ -69,6 +69,8 @@ name (usually ActionScript 3.0). Open them in the Actions panel's Script view (*
 * Scripts in the ActionScript 3.0 subset AniCraft runs (timeline control, buttons, variables,
   `if` and loops, functions, keyboard and enter-frame listeners, text fields) **play in Test
   Movie** and the HTML canvas export.
+* Scripts in **ActionScript 1.0 and 2.0** play too when they stay within
+  [their own subset](interactivity.md#frame-scripts-in-actionscript-10-and-20).
 * The rest are **kept, not run**: they stay with your document, unchanged, and the Script view
   shows what keeps each one from running.
 * Scripts attached to instances in older documents (`on (release) { … }`) are left out and
@@ -150,7 +152,8 @@ any other Animate file, untitled, so saving asks for a new `.anicraft` name.
   symbol instances (transform, loop mode, first frame, colour effect), classic and shape tweens
   with their eases and shape hints, static and dynamic text, bitmaps, sounds on frames, button
   names, Library folders, and the stage size and frame rate.
-* **Frame scripts** are kept exactly as written, but don't run in Test Movie.
+* **Frame scripts** are kept exactly as written, and run when they stay within
+  [what AniCraft runs of ActionScript 1.0 and 2.0](interactivity.md#frame-scripts-in-actionscript-10-and-20).
 * **Not yet**: filters, movie clip component settings, and bitmap fills other than plain repeating
   ones are left out, and
   ragged, stipple and hatched strokes are drawn solid. An instance with filters also loses its blend mode and is
