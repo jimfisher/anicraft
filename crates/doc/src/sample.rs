@@ -225,7 +225,7 @@ pub fn interactive() -> Document {
 
     let mut play_btn = (*el(&mut d, "play_btn", pose(640.0, 400.0, 1.0, 1.0, 0.0), instance(button_id))).clone();
     if let ElementKind::Symbol { events, .. } = &mut play_btn.kind {
-        events.push(EventHandler { event: ButtonEvent::Click, actions: vec![Action::GotoAndPlay { target: Target::this(), frame: FrameRef::Label("show".into()), scene: None }] });
+        events.push(EventHandler::new(ButtonEvent::Click, vec![Action::GotoAndPlay { target: Target::this(), frame: FrameRef::Label("show".into()), scene: None }]));
     }
     let title = el(&mut d, "title bar", Affine::IDENTITY, ElementKind::Shape(Shape::filled(Path::rounded_rect(440.0, 220.0, 400.0, 24.0, 12.0), solid(0x8a93a8))));
     let buttons = layer(d.alloc_id(), "Menu", 0x4fa3ff, vec![key(0, 1, vec![title, Arc::new(play_btn)], None), key(1, LEN - 1, Vec::new(), None)]);

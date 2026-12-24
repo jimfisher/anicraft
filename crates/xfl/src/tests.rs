@@ -787,7 +787,7 @@ fn scripts_linkage_and_the_document_class_are_kept_not_run() {
       <media><DOMBitmapItem name="pic.png" linkageExportForAS="true" linkageClassName="Pic"/></media>
       <timelines><DOMTimeline name="Scene 1"><layers><DOMLayer name="as"><frames>
         <DOMFrame index="0"><Actionscript><script><![CDATA[var n:int = 1 < 2 ? 1 : 0; // <tags> & "quotes"
-trace(n);]]></script></Actionscript><elements><DOMSymbolInstance libraryItemName="Hero"><Actionscript><script><![CDATA[on (release) { play(); }]]></script></Actionscript></DOMSymbolInstance></elements></DOMFrame>
+trace(n);]]></script></Actionscript><elements><DOMSymbolInstance libraryItemName="Hero"><Actionscript><script><![CDATA[on (release) { play(); }]]></script></Actionscript></DOMSymbolInstance><DOMSymbolInstance libraryItemName="Old" symbolType="button"><Actionscript><script><![CDATA[on (release) { play(); }]]></script></Actionscript></DOMSymbolInstance></elements></DOMFrame>
         <DOMFrame index="1"><Actionscript><script><![CDATA[   ]]></script></Actionscript><elements/></DOMFrame>
       </frames></DOMLayer></layers></DOMTimeline></timelines></DOMDocument>"#;
     let sym = |name: &str, attrs: &str| format!(r#"<DOMSymbolItem name="{name}" {attrs}><timeline><DOMTimeline name="{name}"/></timeline></DOMSymbolItem>"#);
@@ -815,7 +815,12 @@ trace(n);]]></script></Actionscript><elements><DOMSymbolInstance libraryItemName
     assert_eq!(report.runs.get("frame scripts in ActionScript 1.0 & 2.0"), Some(&1), "it is in the subset that runs");
     assert_eq!(report.skipped.get("linkage classes that aren't class names (left out)"), Some(&1));
     assert_eq!(report.skipped.get("linkage classes on bitmaps and sounds (left out)"), Some(&1));
-    assert_eq!(report.skipped.get("scripts on instances (left out; frame scripts are kept)"), Some(&1));
+    assert_eq!(report.skipped.get("scripts on movie clips, and on buttons for events they don't have here (left out)"), Some(&1));
+    // The movie clip's script above is left out; the button's is kept, by event.
+    assert_eq!(report.runs.get("button scripts"), Some(&1));
+    let ElementKind::Symbol { events, .. } = &d.timeline(0).layers[0].keyframes[0].elements[1].kind else { panic!() };
+    assert_eq!(events.len(), 1);
+    assert_eq!((events[0].event.key(), events[0].script.as_ref().unwrap().text.trim()), ("click", "play();"));
     // Broken or missing publish settings change nothing.
     let mut files = files;
     files.insert("PublishSettings.xml", "<flash_profiles><unclosed>");

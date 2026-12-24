@@ -15,7 +15,7 @@
 //! mirrors the XFL importer's, so a legacy file and its Animate twin open with the same
 //! structure: folder layers hold no frames, raw shapes merge (ADR 0042), comments are reported,
 //! classic and shape tweens with their eases and hints, frame sounds with their sync, repeats
-//! and envelope, frame scripts kept as written (never run here), instance handlers reported.
+//! and envelope, frame and button scripts kept as written (never run here), movie clips' handlers reported.
 //!
 //! What isn't decoded yet — a movie clip's component settings, filters, some bitmap fills — is left
 //! out and counted in the report; a timeline that doesn't decode at all falls back to the
@@ -30,8 +30,9 @@ use crate::shape;
 use crate::report::{ImportError, Report};
 use crate::text::Faces;
 use anicraft_doc::ColorTransform;
+use anicraft_doc::actions::as2::button_handlers;
 use anicraft_doc::{
-    Bitmap, BitmapId, BlendMode, ColorEffect, CustomEase, Document, EaseGroup, Easing, Element, ElementId, ElementKind, EnvelopePoint, FrameScript, FrameSound, Keyframe,
+    Bitmap, BitmapId, BlendMode, ColorEffect, CustomEase, Document, EaseGroup, Easing, Element, ElementId, ElementKind, EnvelopePoint, EventHandler, FrameScript, FrameSound, Keyframe,
     Language, Layer, LayerId, LayerKind, LibraryEntry, LibraryItem as DocItem, LoopMode, Paint, Rgba, Scene, Shape, ShapeHint, Sound, SoundEffect, SoundId, SoundSync, SourceScript,
     Stage, Symbol, SymbolId, SymbolKind, Timeline, Tween, TweenKind,
 };
@@ -46,6 +47,8 @@ const STREAM_NAME_PREFIX: [u8; 2] = [0x01, 0x80];
 const STRING_MARKER: [u8; 3] = [0xFF, 0xFE, 0xFF];
 /// The 9 bytes that introduce every layer record's trailing name.
 const LAYER_ANCHOR: [u8; 9] = [0x00, 0x80, 0x00, 0x00, 0x00, 0x80, 0x00, 0x00, 0x0B];
+/// How the report counts instance scripts that weren't kept (as the XFL importer does).
+const INSTANCE_SCRIPTS: &str = "scripts on movie clips, and on buttons for events they don't have here (left out)";
 /// Longest name read (layer, scene and library labels).
 const MAX_NAME: usize = 64;
 /// Latest frame kept (as the XFL importer).
@@ -868,11 +871,7 @@ fn instance(inst: &archive::InstanceRec, ctx: &mut Ctx) -> Option<Element> {
     } else if inst.track_as_menu {
         ctx.report.skip("button track-as-menu settings (left out)");
     }
-    // Older documents put handlers (`on (release) { … }`) on instances; only frame scripts
-    // have a place yet (as in the XFL importer).
-    if !inst.script.trim().is_empty() {
-        ctx.report.skip("scripts on instances (left out; frame scripts are kept)");
-    }
+    let events = instance_script(inst, symbol, ctx);
     let m = inst.matrix;
     // The stored point is the transformation point placed by the matrix: back into the
     // instance's own space. Kept only when the artist moved it off the registration point.
@@ -883,7 +882,7 @@ fn instance(inst: &archive::InstanceRec, ctx: &mut Ctx) -> Option<Element> {
         name: String::new(),
         transform: m,
         color: color_effect(&inst.color),
-        kind: ElementKind::Symbol { symbol, loop_mode, first_frame: u32::from(inst.first_frame).min(MAX_FRAME), blend, filters: Vec::new(), events: Vec::new(), pivot },
+        kind: ElementKind::Symbol { symbol, loop_mode, first_frame: u32::from(inst.first_frame).min(MAX_FRAME), blend, filters: Vec::new(), events, pivot },
     };
     let name = inst.name.trim();
     if !name.is_empty() {
@@ -895,6 +894,27 @@ fn instance(inst: &archive::InstanceRec, ctx: &mut Ctx) -> Option<Element> {
     }
     ctx.report.keep("symbol instances");
     Some(e)
+}
+
+/// The script on an instance (`on (release) { … }`; ADR 0148): a button keeps it, by event. One
+/// on a movie clip, or for events a button doesn't have here, is left out and counted. (An
+/// instance can be a button though its symbol is a movie clip; a graphic never gets events here.)
+fn instance_script(inst: &archive::InstanceRec, symbol: SymbolId, ctx: &mut Ctx) -> Vec<EventHandler> {
+    if inst.script.trim().is_empty() {
+        return Vec::new();
+    }
+    let button = inst.class == InstanceClass::Button && ctx.language == Language::ActionScript1or2 && ctx.doc.symbol(symbol).is_none_or(|s| s.kind != SymbolKind::Graphic);
+    let handlers = button.then(|| button_handlers(&inst.script, ctx.player).ok()).flatten();
+    let Some(handlers) = handlers.filter(|h| h.iter().all(|h| !h.needs_repair())) else {
+        ctx.report.skip(INSTANCE_SCRIPTS);
+        return Vec::new();
+    };
+    if handlers.iter().all(|h| h.script.as_ref().is_some_and(|s| s.runs())) {
+        *ctx.report.runs.entry("button scripts".into()).or_default() += 1;
+    } else {
+        ctx.report.keep("button scripts");
+    }
+    handlers
 }
 
 /// An instance's colour effect by its style, as the XFL importer reads Animate's.

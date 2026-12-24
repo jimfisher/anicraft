@@ -14,7 +14,7 @@
 //! frames entered, instances walked, output lines), so a `goto` loop ends in a message instead
 //! of a hang.
 
-use crate::actions::as3::ir::{Base, Function, ListenEvent, Place, Prop, Rules, Value};
+use crate::actions::as3::ir::{Base, Function, ListenEvent, Place, Prop, Rules, Ty, Value};
 use crate::actions::as3::run::{self, Stop, World};
 use crate::actions::as3::{Compiled, Decls, MovieVars, Problem, SceneFrames};
 use crate::actions::{Action, ButtonEvent, EventHandler, FrameRef, FrameScript, PluginScript, Property, Seg, Target};
@@ -1080,11 +1080,25 @@ impl<'a, 'h> Run<'a, 'h> {
             return;
         }
         let where_ = format!("Script on frame {} of {}", u64::from(frame) + 1, self.timeline_name(i));
-        self.run_code(owner, d, None, &where_, |w, fuel| run::run_compiled(w, c, fuel));
+        self.run_code(owner, d, None, &where_, false, |w, fuel| run::run_compiled(w, c, fuel));
+    }
+
+    /// Runs a button's script on the timeline the button is on (Test Movie lists at the start
+    /// the ones that don't run, and why).
+    fn run_handler(&mut self, owner: &[ElementId], c: &Compiled, where_: &str) {
+        let doc = self.doc;
+        let movie = self.movie.get_or_insert_with(|| Arc::new(movie_vars(doc)));
+        if !movie.handler_problems(c).is_empty() {
+            return;
+        }
+        let Some(i) = self.index_of(owner) else { return };
+        let d = self.decls_of(i);
+        self.run_code(owner, d, None, where_, true, |w, fuel| run::run_compiled(w, c, fuel));
     }
 
     /// Runs code on timeline `owner` with this step's fuel; writes why it stopped early.
-    fn run_code(&mut self, owner: &[ElementId], decls: Arc<Decls>, ev: Option<EventInfo>, where_: &str, go: impl FnOnce(&mut dyn World, u64) -> (u64, Result<(), Stop>)) {
+    /// `loose`: it may use variables the timeline's frame scripts don't declare.
+    fn run_code(&mut self, owner: &[ElementId], decls: Arc<Decls>, ev: Option<EventInfo>, where_: &str, loose: bool, go: impl FnOnce(&mut dyn World, u64) -> (u64, Result<(), Stop>)) {
         if self.halted {
             return;
         }
@@ -1093,7 +1107,7 @@ impl<'a, 'h> Run<'a, 'h> {
             return;
         }
         let fuel = self.fuel.min(run::FUEL_PER_RUN);
-        let mut w = Script { r: self, owner: owner.to_vec(), decls, ev };
+        let mut w = Script { r: self, owner: owner.to_vec(), decls, ev, loose };
         let (used, r) = go(&mut w, fuel);
         self.fuel = self.fuel.saturating_sub(used);
         match r {
@@ -1128,7 +1142,7 @@ impl<'a, 'h> Run<'a, 'h> {
         let d = self.decls_of(i);
         let f = l.func.clone();
         let where_ = format!("Listener {}", l.function);
-        self.run_code(&l.owner, d, Some(ev), &where_, |w, fuel| run::run_listener(w, &f, fuel));
+        self.run_code(&l.owner, d, Some(ev), &where_, false, |w, fuel| run::run_listener(w, &f, fuel));
     }
 
     /// Every enter-frame listener, in the order they were added.
@@ -1720,15 +1734,19 @@ impl<'a, 'h> Run<'a, 'h> {
     fn fire(&mut self, path: &[ElementId], event: ButtonEvent) {
         self.refresh();
         let Some(n) = self.index_of(path).and_then(|i| self.nodes.get(i)) else { return };
-        let handler = n.events.iter().find(|h| h.event == event).map(|h| h.actions.clone());
+        let handler = n.events.iter().find(|h| h.event == event).cloned();
+        let where_ = format!("Script for {} on {}", event.key(), if n.name.is_empty() { "a button".to_string() } else { format!("“{}”", n.name) });
         let owner_path = self.nodes.get(n.owner).map(|o| o.path.clone());
         let le = ListenEvent::from_mouse(event);
         let listeners: Vec<Listening> = self.st.listeners.get(path).map(|l| l.iter().filter(|l| l.event == le).cloned().collect()).unwrap_or_default();
         if handler.is_none() && listeners.is_empty() {
             return;
         }
-        if let (Some(actions), Some(owner)) = (handler, owner_path) {
-            self.run_list(&owner, &actions, false);
+        if let (Some(h), Some(owner)) = (handler, owner_path) {
+            if let Some(Ok(c)) = h.script.as_ref().map(|s| s.compiled()) {
+                self.run_handler(&owner, c, &where_);
+            }
+            self.run_list(&owner, &h.actions, false);
         }
         for l in listeners {
             self.call_listener(&l, EventInfo { key: None, target: Some(path.to_vec()), current: Some(path.to_vec()) });
@@ -1837,6 +1855,42 @@ pub fn decls_in(doc: &Document, which: TimelineRef, movie: &mut Option<Arc<Movie
     d.with_movie(movie.clone())
 }
 
+/// A script on a button (ADR 0148) and where it is.
+pub struct ButtonScript<'a> {
+    /// The layer's index in its timeline, and its keyframe's first frame.
+    pub layer: usize,
+    pub frame: u32,
+    pub button: &'a Element,
+    pub event: ButtonEvent,
+    pub script: &'a Arc<crate::SourceScript>,
+}
+
+/// The scripts on the buttons of a timeline, those in groups too, on the layers that play.
+pub fn button_scripts(tl: &Timeline) -> Vec<ButtonScript<'_>> {
+    fn add<'a>(els: &'a [Arc<Element>], (layer, frame): (usize, u32), depth: usize, out: &mut Vec<ButtonScript<'a>>) {
+        for button in els {
+            match &button.kind {
+                ElementKind::Symbol { events, .. } => {
+                    out.extend(events.iter().filter_map(|h| Some(ButtonScript { layer, frame, button, event: h.event, script: h.script.as_ref()? })));
+                }
+                ElementKind::Group { members } if depth < MAX_SYMBOL_DEPTH => {
+                    for k in members.layers.iter().flat_map(|l| &l.keyframes) {
+                        add(&k.elements, (layer, frame), depth + 1, out);
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+    let mut out = Vec::new();
+    for (index, layer) in tl.layers.iter().enumerate().filter(|(i, _)| plays(tl, *i)) {
+        for k in &layer.keyframes {
+            add(&k.elements, (index, k.start), 0, &mut out);
+        }
+    }
+    out
+}
+
 /// The frames and labels of the main timeline, scene by scene, and before it those of the clip
 /// `which` (one scene without a name).
 fn scene_frames(doc: &Document, which: TimelineRef) -> Vec<Vec<SceneFrames>> {
@@ -1859,6 +1913,11 @@ pub fn movie_vars(doc: &Document) -> MovieVars {
     let mut m = MovieVars::build(doc.scenes.iter().map(|s| &s.timeline).chain(clips).flat_map(timeline_scripts).map(|(_, _, c)| c));
     // A field gives its variable a value, on whichever timeline it names.
     let fields = crate::bound::names(doc);
+    for tl in doc.scenes.iter().map(|s| &s.timeline).chain(doc.library.iter().map(|s| &s.timeline)) {
+        for c in button_scripts(tl).iter().filter_map(|b| b.script.compiled().as_ref().ok()) {
+            m.add_handler(c);
+        }
+    }
     m.all.extend(fields.iter().cloned());
     m.from_outside.extend(fields);
     m
@@ -1918,9 +1977,15 @@ struct Script<'r, 'a, 'h> {
     owner: InstancePath,
     decls: Arc<Decls>,
     ev: Option<EventInfo>,
+    /// A button's script: its timeline's frame scripts may not declare what it uses.
+    loose: bool,
 }
 
 impl Script<'_, '_, '_> {
+    fn type_of(&self, name: &str) -> Result<Ty, String> {
+        self.decls.vars.get(name).copied().or(self.loose.then_some(Ty::Any)).ok_or_else(|| format!("`{name}` isn't a variable of this timeline"))
+    }
+
     fn from(&mut self) -> Result<usize, String> {
         self.r.refresh();
         self.r.index_of(&self.owner).ok_or_else(|| "the script's timeline has left the stage".into())
@@ -2006,11 +2071,11 @@ impl World for Script<'_, '_, '_> {
         if let Some(v) = self.r.st.vars.get(&self.owner).and_then(|m| m.get(name)) {
             return Ok(v.clone());
         }
-        self.decls.vars.get(name).map(|t| t.default_value()).ok_or_else(|| format!("`{name}` isn't a variable of this timeline"))
+        self.type_of(name).map(Ty::default_value)
     }
 
     fn write(&mut self, name: &str, v: Value) -> Result<(), String> {
-        let t = *self.decls.vars.get(name).ok_or_else(|| format!("`{name}` isn't a variable of this timeline"))?;
+        let t = self.type_of(name)?;
         self.r.st.vars.entry(self.owner.clone()).or_default().insert(name.to_string(), t.coerce(v));
         let owner = self.owner.clone();
         self.r.show_var(&owner, name);

@@ -1,4 +1,4 @@
-//! ActionScript 1.0 and 2.0 (ADR 0148): the language of frame scripts up to
+//! ActionScript 1.0 and 2.0 (ADR 0148): the language of frame and button scripts up to
 //! Flash 8. It shares ActionScript 3.0's lexer, parser and script IR ([`crate::as3`]); this
 //! module reads what the older language writes differently (`<>`, the word operators, `with`,
 //! `ifFrameLoaded`) and [`lower`] gives names the older meanings.
@@ -14,7 +14,10 @@
 //! Reference* and *Learning ActionScript 2.0 in Flash* (its notes on earlier players); ADR 0148
 //! lists what was read.
 
+mod handlers;
 mod lower;
+
+pub use handlers::button_handlers;
 
 use crate::as3::ir::Rules;
 use crate::as3::{Compiled, MAX_RUN_BYTES, Problem, lex, parse};

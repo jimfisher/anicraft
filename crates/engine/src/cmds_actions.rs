@@ -170,14 +170,16 @@ fn set_handler(s: &mut Session, p: &Value) -> Result<Value> {
     let el = instance_mut(s, p)?;
     let id = el.id;
     if let ElementKind::Symbol { events, .. } = &mut el.kind {
+        // A script the button had in Flash stays: `actions.clear` removes it.
+        let script = events.iter().find(|h| h.event == event).and_then(|h| h.script.clone());
         events.retain(|h| h.event != event);
-        if !list.is_empty() {
+        if !list.is_empty() || script.is_some() {
             if events.len() >= actions::MAX_HANDLERS {
                 return Err(EngineError::State(format!("an instance has at most {} event handlers", actions::MAX_HANDLERS)));
             }
             // Kept in event order, so files and panels list them the same way.
             let at = events.iter().position(|h| h.event > event).unwrap_or(events.len());
-            events.insert(at, EventHandler { event, actions: list.clone() });
+            events.insert(at, EventHandler { event, actions: list.clone(), script });
         }
     }
     Ok(json!({"element": id.0, "event": event.key(), "actions": list.len()}))
@@ -240,7 +242,13 @@ fn list(s: &mut Session, _: &Value) -> Result<Value> {
                     if let ElementKind::Symbol { symbol, events, .. } = &e.kind
                         && !events.is_empty()
                     {
-                        let evs: Vec<Value> = events.iter().map(|h| json!({"event": h.event.key(), "actions": serde_json::to_value(&h.actions).unwrap_or(Value::Null), "summary": h.actions.iter().map(Action::describe).collect::<Vec<_>>().join("; ")})).collect();
+                        let evs: Vec<Value> = events.iter().map(|h| {
+                            let mut o = json!({"event": h.event.key(), "actions": serde_json::to_value(&h.actions).unwrap_or(Value::Null), "summary": h.describe()});
+                            if let Some(src) = &h.script {
+                                o["script"] = json!({"language": src.language.key(), "text": src.text});
+                            }
+                            o
+                        }).collect();
                         let mut v = json!({"timeline": name, "layer": l.id.0, "frame": k.start, "element": e.id.0, "name": e.name, "symbol": s.doc.symbol(*symbol).map(|x| x.name.clone()), "events": evs});
                         merge(&mut v, &at);
                         instances.push(v);

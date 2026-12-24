@@ -129,9 +129,9 @@ fn button_doc() -> Document {
     let art = |id| vec![rect(id, 0.0, 0.0, 10.0, 10.0)];
     let b = symbol(300, SymbolKind::Button, vec![layer(31, vec![kf(0, 1, art(32), vec![], ""), kf(1, 1, art(32), vec![], ""), kf(2, 1, art(32), vec![], ""), kf(3, 1, vec![rect(33, 0.0, 0.0, 100.0, 100.0)], vec![], "")])]);
     let events = vec![
-        EventHandler { event: ButtonEvent::Click, actions: vec![goto_stop("", FrameRef::Number(4))] },
-        EventHandler { event: ButtonEvent::Over, actions: vec![Action::Trace { message: "over".into() }] },
-        EventHandler { event: ButtonEvent::Out, actions: vec![Action::Trace { message: "out".into() }] },
+        EventHandler::new(ButtonEvent::Click, vec![goto_stop("", FrameRef::Number(4))]),
+        EventHandler::new(ButtonEvent::Over, vec![Action::Trace { message: "over".into() }]),
+        EventHandler::new(ButtonEvent::Out, vec![Action::Trace { message: "out".into() }]),
     ];
     doc(vec![layer(1, vec![kf(0, 10, vec![], vec![stop()], "")]), layer(2, vec![kf(0, 10, vec![inst(3, 300, "go", 100.0, 100.0, events)], vec![], "")])], vec![b])
 }
@@ -1019,6 +1019,45 @@ fn a_field_and_the_variable_it_shows_are_one_text() {
     // ActionScript 3.0 has no such fields: the name is kept and the field is left alone.
     let d = doc(vec![layer(1, vec![as3(kf(0, 1, vec![showing(field(5, "", "draft", TextKind::Dynamic, 0.0, 0.0), "n")], vec![], ""), "var n:int = 3;\nstop();")])], vec![]);
     assert_eq!(text_of(&start(&d, &mut Mono).state, 5), None);
+}
+
+/// A button (symbol 200, 20 × 20) at `x` whose Flash script is `src`, from a Flash 5 movie.
+fn flash_button(id: u64, x: f32, src: &str) -> Arc<Element> {
+    inst(id, 200, "", x, 0.0, crate::actions::as2::button_handlers(src, Some(5)).unwrap())
+}
+
+#[test]
+fn a_buttons_flash_script_runs_on_the_timeline_the_button_is_on() {
+    let button = symbol(200, SymbolKind::Button, vec![layer(21, vec![kf(0, 4, vec![rect(22, 0.0, 0.0, 20.0, 20.0)], vec![], "")])]);
+    // The button in the clip writes what was typed there to the main timeline and moves both.
+    let inner = vec![showing(field(20, "", "hi", TextKind::Input, 0.0, 40.0), "typed"), flash_button(23, 0.0, "on (release) {\n  _root.score = typed;\n  gotoAndStop(2);\n  with (_root) { gotoAndStop(\"done\"); }\n}")];
+    let card = symbol(100, SymbolKind::MovieClip, vec![layer(11, vec![as2(kf(0, 1, inner, vec![], ""), "stop();"), kf(1, 1, vec![], vec![], "")])]);
+    let total = showing(field(6, "", "", TextKind::Dynamic, 0.0, 200.0), "score");
+    let first = vec![inst(3, 100, "card", 100.0, 0.0, vec![]), flash_button(4, 0.0, "on (rollOver) { n = n + 1; trace(n); }\non (press) { nobody(); ifFrameLoaded (1) { play(); } }\non (rollOut) { trace(lost); }")];
+    let d = doc(vec![layer(1, vec![as2(kf(0, 1, vec![], vec![], ""), "stop();"), kf(1, 1, vec![], vec![], "done")]), layer(2, vec![kf(0, 1, first, vec![], ""), kf(1, 1, vec![total], vec![], "")])], vec![button, card]);
+    let s = start(&d, &mut Mono);
+    let s = input(&d, &s.state, &[Event::Move(Vec2::new(5.0, 5.0)), Event::Down(Vec2::new(5.0, 5.0)), Event::Up(Vec2::new(5.0, 5.0)), Event::Move(Vec2::new(60.0, 5.0)), Event::Move(Vec2::new(5.0, 5.0))], &mut Mono);
+    assert_eq!(s.output, ["1", "2"], "its variables live on the timeline; a script with a name nothing sets doesn't run");
+    let movie = movie_vars(&d);
+    let why: Vec<String> = button_scripts(&d.scenes[0].timeline).iter().flat_map(|b| movie.handler_problems(b.script.compiled().as_ref().unwrap())).map(|p| p.message).collect();
+    assert_eq!(why, ["`nobody` isn't a function of any frame script of the movie", "`ifFrameLoaded` in a button's script isn't supported yet", "`lost` is read, but nothing in the movie sets it"]);
+    let s = input(&d, &s.state, &[Event::Move(Vec2::new(105.0, 5.0)), Event::Down(Vec2::new(105.0, 5.0)), Event::Up(Vec2::new(105.0, 5.0))], &mut Mono);
+    assert_eq!((s.state.root.frame, s.state.root.playing), (1, false));
+    assert_eq!(text_of(&s.state, 6).as_deref(), Some("hi"), "the main field shows what the card's field held");
+}
+
+#[test]
+fn a_buttons_flash_script_is_saved_and_older_files_open_without_one() {
+    let h = crate::actions::as2::button_handlers("on (release) { play(); }", Some(5)).unwrap().remove(0);
+    let json = serde_json::to_string(&h).unwrap();
+    assert_eq!(serde_json::from_str::<EventHandler>(&json).unwrap(), h);
+    let plain = EventHandler::new(ButtonEvent::Click, vec![]);
+    assert_eq!(serde_json::to_string(&plain).unwrap(), r#"{"event":"click","actions":[]}"#, "saves as before");
+    // One too long is dropped whole; the handler stays.
+    let mut list = vec![EventHandler { script: Some(Arc::new(crate::SourceScript::new(crate::Language::ActionScript1or2, " "))), ..plain }];
+    assert!(list[0].needs_repair());
+    crate::actions::sanitize_handlers(&mut list);
+    assert_eq!(list, [EventHandler::new(ButtonEvent::Click, vec![])]);
 }
 
 #[test]

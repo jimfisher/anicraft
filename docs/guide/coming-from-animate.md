@@ -193,7 +193,7 @@ Animate document are always kept with it. One that uses more than the subset doe
 
 The Actions panel also offers a simple list of actions, so you can stop a movie or make a button
 go to a frame without writing code. A smaller subset of ActionScript 1.0 and 2.0
-runs too. Not yet: arrays, objects, `switch`, string methods, and scripts placed on instances. See [Interactivity](interactivity.md).
+runs too. Not yet: arrays, objects, `switch`, string methods, and scripts placed on movie clips. See [Interactivity](interactivity.md).
 
 ### Files, Test Movie and publishing
 

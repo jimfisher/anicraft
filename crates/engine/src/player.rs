@@ -352,6 +352,8 @@ pub struct KeptScript<'a> {
     /// Why it doesn't run on its timeline although it compiles: names from other frames that
     /// aren't there (ADR 0052).
     pub links: Vec<Problem>,
+    /// It is a button's, not a keyframe's (ADR 0148).
+    pub button: bool,
 }
 
 impl KeptScript<'_> {
@@ -374,6 +376,7 @@ pub fn kept_scripts(doc: &Document) -> Vec<KeptScript<'_>> {
     let symbols = doc.library.iter().map(|s| (s.name.as_str(), &s.timeline, (s.kind == SymbolKind::MovieClip).then_some(TimelineRef::Symbol(s.id))));
     let mut out = Vec::new();
     let mut root = None;
+    let mut movie = None;
     for (name, tl, which) in scenes.chain(symbols) {
         let runs = which.is_some();
         let decls = match which {
@@ -391,8 +394,20 @@ pub fn kept_scripts(doc: &Document) -> Vec<KeptScript<'_>> {
                     Ok(c) if runs => decls.problems(c),
                     _ => Vec::new(),
                 };
-                out.push(KeptScript { place: format!("{name} › {}, frame {}", layer.name, u64::from(k.start) + 1), plays: runs && layer_plays(tl, index), compiled: src.compiled(), links });
+                out.push(KeptScript { place: format!("{name} › {}, frame {}", layer.name, u64::from(k.start) + 1), plays: runs && layer_plays(tl, index), compiled: src.compiled(), links, button: false });
             }
+        }
+        for b in player::button_scripts(tl) {
+            if out.len() >= MAX_LISTED_SCRIPTS {
+                return out;
+            }
+            let links = match b.script.compiled() {
+                Ok(c) => movie.get_or_insert_with(|| player::movie_vars(doc)).handler_problems(c),
+                Err(_) => Vec::new(),
+            };
+            let layer = tl.layers.get(b.layer).map_or("", |l| l.name.as_str());
+            let named = if b.button.name.is_empty() { String::new() } else { format!(" “{}”", b.button.name) };
+            out.push(KeptScript { place: format!("{name} › {layer}, frame {}, button{named} on {}", u64::from(b.frame) + 1, b.event.key()), plays: true, compiled: b.script.compiled(), links, button: true });
         }
     }
     out
@@ -403,26 +418,27 @@ pub fn kept_scripts(doc: &Document) -> Vec<KeptScript<'_>> {
 pub fn script_summary(doc: &Document) -> Vec<String> {
     let mut lines = Vec::new();
     for k in kept_scripts(doc) {
+        let what = if k.button { "Button script" } else { "Frame script" };
         match (k.plays, k.compiled) {
             (false, _) => lines.push(format!("Frame script not run: {}: graphic and button timelines, guide layers and hidden layers don't run frame scripts", k.place)),
             (true, Ok(c)) if k.links.is_empty() => {
-                lines.push(format!("Frame script runs: {}", k.place));
-                lines.extend(c.notes.iter().map(|n| format!("Frame script at {}: {n}", k.place)));
+                lines.push(format!("{what} runs: {}", k.place));
+                lines.extend(c.notes.iter().map(|n| format!("{what} at {}: {n}", k.place)));
             }
-            (true, Ok(_)) => lines.push(not_run(&k.place, &k.links)),
-            (true, Err(problems)) => lines.push(not_run(&k.place, problems)),
+            (true, Ok(_)) => lines.push(not_run(what, &k.place, &k.links)),
+            (true, Err(problems)) => lines.push(not_run(what, &k.place, problems)),
         }
     }
     lines
 }
 
 /// "Frame script not run: …" with the first problem and how many more there are.
-fn not_run(place: &str, problems: &[Problem]) -> String {
+fn not_run(what: &str, place: &str, problems: &[Problem]) -> String {
     let first = problems.first().map_or_else(String::new, ToString::to_string);
     let more = match problems.len() {
         0 | 1 => String::new(),
         2 => " (and 1 more problem: see the Actions panel)".into(),
         n => format!(" (and {} more problems: see the Actions panel)", n - 1),
     };
-    format!("Frame script not run: {place}: {first}{more}")
+    format!("{what} not run: {place}: {first}{more}")
 }

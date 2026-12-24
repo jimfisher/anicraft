@@ -204,7 +204,7 @@ function onTick(e:Event):void {
 * `getChildByName`, stage properties, sound and timers from scripts.
 * Text field events other than `Event.CHANGE`, and text formatting from scripts other than
   `htmlText`.
-* Scripts attached to instances in older documents (`on (release)`, `onClipEvent`).
+* Scripts attached to movie clips in older documents (`onClipEvent`, and `on (release)` on a clip).
 * `navigateToURL` and other calls that reach outside the movie are ignored and noted in Output.
 
 ### How scripts fail safely
@@ -237,6 +237,8 @@ stays within this subset runs in Test Movie and the HTML canvas export, exactly 
   straight on. The number itself isn't a real size.
 * **Text fields that show a variable**: the field follows the variable, and what the viewer types
   becomes its value.
+* **Scripts on buttons**: `on (press)`, `on (release)`, `on (rollOver)` and `on (rollOut)`. Select
+  the button and open **Actions** to read its script; you can't edit it there yet.
 * **Properties**: `_x`, `_y`, `_xscale`, `_yscale`, `_alpha`, `_rotation` and `_visible`; and to
   read, `_name`, `_xmouse`, `_ymouse`, `_currentframe`, `_totalframes` and `_framesloaded`.
 
@@ -253,7 +255,7 @@ instance names). AniCraft reads the version from a binary `.fla`; without one it
 Player 7.
 
 **Not yet**: functions of other clips, `switch`, arrays, objects, `tellTarget`, `Key`, `getTimer`,
-functions written in place (`onEnterFrame = function …`), and scripts on instances.
+functions written in place (`onEnterFrame = function …`), and scripts on movie clips.
 Scripts on hidden layers don't run, though Flash ran them. Loading other movies isn't planned.
 
 ## In the HTML canvas export

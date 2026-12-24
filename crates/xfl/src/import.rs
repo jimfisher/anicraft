@@ -27,7 +27,7 @@ use crate::xml::{self, Element as X};
 use craft_xfl::filters::{Filter as NativeFilter, FilterKind as NativeFilterKind, FilterList as NativeFilterList, FilterSide as NativeFilterSide};
 use anicraft_doc::{
     Cap, Dash, Join, StrokeStyle, Bitmap, BitmapId, BlendMode, ColorEffect, ColorTransform, Filter, FilterEntry, FilterSide, Document, Easing, Element, ElementId, ElementKind, GradientStop, Keyframe, Layer, LayerId, LayerKind, LoopMode, Paint, Rgba, Shape, Stage, Stroke, Symbol, SymbolId,
-    Scene, ShapeHint, SymbolKind, Timeline, Tween, TweenKind, CustomEase, EaseGroup, FrameScript, FrameSound, Language, Linkage, ScaleGrid, SoundSync, SourceScript, Spread, MAX_FOCAL,
+    Scene, ShapeHint, SymbolKind, Timeline, Tween, TweenKind, CustomEase, EaseGroup, EventHandler, FrameScript, FrameSound, Language, Linkage, ScaleGrid, SoundSync, SourceScript, Spread, MAX_FOCAL,
 };
 use anicraft_doc::sound::{EnvelopePoint, SoundEffect, clean_points};
 use anicraft_geom::{Affine, FillRule, Path, Vec2};
@@ -41,6 +41,12 @@ struct RawHint {
     /// Its point on this keyframe, and the end point when the file gives both together.
     here: Vec2,
     end: Option<Vec2>,
+}
+
+/// The text of an `<Actionscript>`: its `<script>` elements in order, though files have one.
+fn script_text(a: &X) -> String {
+    let parts: Vec<&str> = a.children.iter().filter(|c| c.name == "script").map(|c| c.text.as_str()).collect();
+    parts.join("\n")
 }
 
 struct PendingSymbol {
@@ -773,7 +779,7 @@ impl<'a> Builder<'a> {
         // Blend modes by Animate's names; unknown ones stay Normal.
         let blend = el.attr("blendMode").and_then(BlendMode::from_key).unwrap_or_default();
         let filters = self.filters(el);
-        let mut e = Element { id: ElementId(self.doc.alloc_id()), name: String::new(), transform: m, color: fx, kind: ElementKind::Symbol { symbol, loop_mode, first_frame, blend, filters, events: Vec::new(), pivot: None } };
+        let mut e = Element { id: ElementId(self.doc.alloc_id()), name: String::new(), transform: m, color: fx, kind: ElementKind::Symbol { symbol, loop_mode, first_frame, blend, filters, events: self.instance_script(el), pivot: None } };
         // The instance name actions address it by (ADR 0024); one they couldn't is reported.
         if let Some(name) = el.attr("name").map(str::trim).filter(|n| !n.is_empty()) {
             if anicraft_doc::actions::valid_instance_name(name) {
@@ -781,11 +787,6 @@ impl<'a> Builder<'a> {
             } else {
                 self.report.skip("instance names actions can't use (left out)");
             }
-        }
-        // Older documents put handlers (`on (release) { … }`) on instances; only frame
-        // scripts have a place yet.
-        if el.child("Actionscript").is_some() {
-            self.report.skip("scripts on instances (left out; frame scripts are kept)");
         }
         out.push(Arc::new(e));
     }
@@ -920,11 +921,24 @@ impl<'a> Builder<'a> {
         tl
     }
 
-    /// A frame's `<Actionscript><script>` text, exactly as written (its `<script>` elements in
-    /// order, though files have one), in the document's language.
+    /// The script on an instance (`on (release) { … }`; ADR 0148), as the `.fla` importer reads
+    /// it: a button keeps it, by event; any other is left out and counted.
+    fn instance_script(&mut self, el: &X) -> Vec<EventHandler> {
+        let Some(text) = el.child("Actionscript").map(script_text).filter(|t| !t.trim().is_empty()) else { return Vec::new() };
+        let button = el.attr("symbolType") == Some("button") && self.language == Language::ActionScript1or2;
+        let handlers = button.then(|| anicraft_doc::actions::as2::button_handlers(&text, None).ok()).flatten();
+        let Some(handlers) = handlers.filter(|h| !h.iter().any(EventHandler::needs_repair)) else {
+            self.report.skip("scripts on movie clips, and on buttons for events they don't have here (left out)");
+            return Vec::new();
+        };
+        let run = handlers.iter().all(|h| h.script.as_ref().is_some_and(|s| s.runs()));
+        if run { self.report.run("button scripts") } else { self.report.keep("button scripts") }
+        handlers
+    }
+
+    /// A frame's `<Actionscript><script>` text, exactly as written, in the document's language.
     fn frame_script(&mut self, a: &X) -> Option<FrameScript> {
-        let parts: Vec<&str> = a.children.iter().filter(|c| c.name == "script").map(|c| c.text.as_str()).collect();
-        let text = parts.join("\n");
+        let text = script_text(a);
         if text.trim().is_empty() {
             return None;
         }

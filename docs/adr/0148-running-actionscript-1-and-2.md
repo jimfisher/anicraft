@@ -1,6 +1,6 @@
 # ADR 0148: Running ActionScript 1.0 and 2.0 from source
 
-* Status: accepted (2026-12-23). Stages 1 and 2 are built.
+* Status: accepted (2026-12-23). Stages 1 and 2 are built, and stage 3 for buttons.
 * Relates to: ADR 0013 (ActionScript compatibility), ADR 0052 (small logic), ADR 0120 (binary
   `.fla` files), backlog P-031, #293. ADR 0143 (the script language is the document's, not merged yet)
   decides where the language is stored; this ADR works with or without it.
@@ -42,8 +42,8 @@ variables, `if`, clip properties and `Math.random`, and some ask the loader how 
      the `Math` that ADR 0052 has, `<>` and the word operators (`and`, `or`, `not`, `eq`, `add`),
      and `_x`, `_y`, `_xscale`, `_yscale`, `_alpha`, `_rotation`, `_visible`, `_name`, `_xmouse`,
      `_ymouse`, `_currentframe`, `_totalframes`, `_framesloaded`.
-   * **Stage 3, scripts on instances:** `on (release)` and `onClipEvent (load)`. They need a place in
-     the document first (below).
+   * **Stage 3, scripts on instances:** `on (release)` and `onClipEvent (load)`. Buttons are built
+     (below); clip events aren't.
 5. **Differences are lowered, not run differently.** Units are converted where a property is read or
    set (`_alpha`, `_xscale` and `_yscale` are percentages). A bare name inside `with` looks in that
    clip first.
@@ -77,6 +77,14 @@ variables, `if`, clip properties and `Math.random`, and some ask the loader how 
   text, both ways, as Adobe's reference describes: setting the variable changes the field, typing
   changes the variable, and one no script has set starts as the field's text. The name may be a
   path (`_root.total`). The slash syntax (`/clip:name`) isn't read, and such a field keeps its text.
+* **Scripts on buttons** (`as2::button_handlers`). An event handler has an optional `script` beside
+  its typed actions, so files saved before have none and open as they did. `on (press)`, `release`,
+  `rollOver` and `rollOut` become the press, click, over and out events; each keeps the text between
+  its braces as written. A button with any other event (`releaseOutside`, `dragOver`, `dragOut`,
+  `keyPress`) is left out whole and counted. The script runs on the timeline the button is on. It may
+  read any variable something in the movie sets, because a symbol holding the button can be on
+  several timelines. A release over the button counts only if it was pressed there.
+  For the same reason one that asks `ifFrameLoaded` is refused.
 * Differences left: the player keeps `_alpha` in 0 to 100; a property set to no number stops the
   script; functions are there before their frame is reached; numbers become text with up to 17 digits
   where the older players gave 15; `Number("012")` is 12, where the reference says such text is octal.
@@ -86,9 +94,10 @@ variables, `if`, clip properties and `Math.random`, and some ask the loader how 
 * **Hidden layers.** Flash published them, scripts included. AniCraft leaves hidden layers out of the
   movie, so frame scripts there don't run (Output says so), which can stop an older movie working.
 * **What a property set to no number did** isn't in the documents read, so that still stops the script.
-* **Where scripts on instances live.** An instance holds typed event actions today, not source text.
-  Keeping `on (…)` text needs a new field in the document, which both importers would fill. It is its
-  own change, before stage 3: until then those scripts are left out on opening, and counted.
+* **Scripts on movie clips.** `onClipEvent (…)`, and `on (…)` on a movie clip, run on the clip itself,
+  not on the timeline it is on, and `load` and `enterFrame` aren't events an instance has here. They
+  are left out on opening, and counted.
+* **Editing a button's script.** The Actions panel shows it and can remove it, but not change it.
 
 ## Not planned
 
@@ -101,7 +110,8 @@ The first version was written from general knowledge of the language, then check
 against these public documents, which corrected the player versions, `newline`, `_rotation`, `int` and
 missing clips:
 
-* Adobe, *ActionScript 2.0 Language Reference* (Flash CS5 edition): global functions, constants, operators, statements, `MovieClip` and `TextField.variable`.
+* Adobe, *ActionScript 2.0 Language Reference* (Flash CS5 edition): global functions (`on`
+  among them), constants, operators, statements, `MovieClip` and `TextField.variable`.
 * Macromedia, *Learning ActionScript 2.0 in Flash* (Flash 8): "About case sensitivity", "About text
   field instance and variable names", operator precedence, and appendix D on earlier players.
 * ECMA-262, 3rd edition, for the conversions ActionScript shares with ECMAScript.
@@ -113,5 +123,5 @@ was read.
 ## Consequences
 
 * After stage 1 a file whose scripts only steer the timeline plays.
-* Files whose buttons carry the interaction stay still until stage 3.
+* Files whose movie clips carry scripts of their own stay still there until stage 3 is finished.
 * The two front ends share the IR, so a change to it has to keep both working.

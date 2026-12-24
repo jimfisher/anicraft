@@ -395,7 +395,7 @@ The **Headless** column at the end of each table says whether `anicraft-cli` and
 | Frame scripts: timeline control, events, properties, variables, functions, loops | **done** | [ADR 0052](adr/0052-actionscript-small-logic.md): a subset of ActionScript 3.0 that runs whole or not at all. |
 | ActionScript 3.0 beyond the subset: arrays, objects, `switch`, strings, classes | **partial** | P-031 ([#3](https://github.com/storytold/anicraft/issues/3)). Scripts are always kept with the document. |
 | Event model: bubbling, stage listeners, event fields | **partial** | P-031. |
-| ActionScript 1.0 and 2.0; scripts on instances | **partial** | Frame scripts that keep to timeline control, simple logic and clip properties run ([ADR 0148](adr/0148-running-actionscript-1-and-2.md)). Missing: scripts on instances, other clips' functions, classes: P-031 ([#293](https://github.com/storytold/anicraft/issues/293)). |
+| ActionScript 1.0 and 2.0; scripts on instances | **partial** | Frame scripts and `on (…)` scripts on buttons that keep to timeline control, simple logic and clip properties run ([ADR 0148](adr/0148-running-actionscript-1-and-2.md)). Missing: scripts on movie clips, other clips' functions, classes: P-031 ([#293](https://github.com/storytold/anicraft/issues/293)). |
 | JavaScript frame scripts for HTML canvas documents | **missing** | The HTML page runs the same script subset; hand-written JavaScript in frames is not run (P-031). |
 | Test Movie | **partial** | Its own window, Output, pointer and keys. Missing: full screen, zoom, remembered size (P-035). |
 | Test Scene; Test in a browser | **missing** | Export HTML Canvas and open the page (P-035). |

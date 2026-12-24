@@ -1566,6 +1566,22 @@ fn a_button_whose_settings_do_not_decode_keeps_none_of_them_and_says_so() {
 }
 
 #[test]
+fn a_buttons_script_comes_in_by_event() {
+    // The media document with its symbol a button: the kind follows the item's name and id.
+    let mut contents = media_contents();
+    let name: Vec<u8> = "Sky mask".encode_utf16().flat_map(u16::to_le_bytes).collect();
+    let at = contents.windows(name.len()).position(|w| w == name).expect("the symbol") + name.len() + 4;
+    contents[at] = 1;
+    let (doc, report) = super::doc::import(&write(&[("Contents", contents), ("P 1 1", media_page()), ("Symbol 9", one_frame_stream(&rectangle_body()))])).expect("opens");
+    let button = scene(&doc).layers[0].keyframes[0].elements.iter().find(|e| e.name == "CC").expect("the button");
+    let anicraft_doc::ElementKind::Symbol { events, .. } = &button.kind else { panic!("an instance") };
+    let got: Vec<_> = events.iter().map(|h| (h.event.key(), h.script.as_ref().unwrap().text.trim())).collect();
+    assert_eq!(got, [("click", "getURL(\"https://example.org\", \"_self\");")]);
+    assert_eq!(report.runs.get("button scripts"), Some(&1), "{:?}", report.runs);
+    assert!(!report.skipped.keys().any(|k| k.starts_with("scripts on")), "{:?}", report.skipped);
+}
+
+#[test]
 fn a_button_set_to_track_as_menu_is_reported() {
     let (_, report) = super::doc::import(&media_document()).expect("opens");
     assert!(!report.skipped.contains_key("button track-as-menu settings (left out)"));
@@ -1616,7 +1632,8 @@ fn texts_bitmaps_buttons_sounds_scripts_and_hints_come_in_on_their_keyframes() {
     assert_eq!((bounds.min.x, bounds.min.y, bounds.max.x, bounds.max.y), (0.0, 0.0, 2.0, 1.0));
     assert!(matches!(k.elements[2].kind, ElementKind::Symbol { .. }));
     assert_eq!(k.elements[2].name, "CC", "a button's name comes from its own settings");
-    assert_eq!(report.skipped.get("scripts on instances (left out; frame scripts are kept)"), Some(&1), "{:?}", report.skipped);
+    // The symbol is a graphic, which gets no events here, so the button's script is left out.
+    assert_eq!(report.skipped.get("scripts on movie clips, and on buttons for events they don't have here (left out)"), Some(&1), "{:?}", report.skipped);
     assert!(!report.skipped.keys().any(|k| k.starts_with("button settings")), "{:?}", report.skipped);
     // The sound frame: its sound, sync, repeats and envelope; its script, kept as written.
     let k = &tl.layers[1].keyframes[0];
@@ -1638,7 +1655,7 @@ fn texts_bitmaps_buttons_sounds_scripts_and_hints_come_in_on_their_keyframes() {
     for kind in ["bitmaps", "sounds", "texts", "bitmap instances", "library folders"] {
         assert!(report.kept.contains_key(kind), "{kind}: {:?}", report.kept);
     }
-    let left_out: Vec<&String> = report.skipped.keys().filter(|k| k.as_str() != "scripts on instances (left out; frame scripts are kept)").collect();
+    let left_out: Vec<&String> = report.skipped.keys().filter(|k| !k.starts_with("scripts on movie clips")).collect();
     assert!(left_out.is_empty(), "{left_out:?}");
 }
 

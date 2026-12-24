@@ -73,8 +73,9 @@ name (usually ActionScript 3.0). Open them in the Actions panel's Script view (*
   [their own subset](interactivity.md#frame-scripts-in-actionscript-10-and-20).
 * The rest are **kept, not run**: they stay with your document, unchanged, and the Script view
   shows what keeps each one from running.
-* Scripts attached to instances in older documents (`on (release) { … }`) are left out and
-  reported.
+* Scripts on **buttons** in older documents (`on (release) { … }`) come across too, for presses,
+  clicks and the pointer moving over and out. Scripts on movie clips, and on buttons for other
+  events, are left out and reported.
 
 The status bar's report says how many scripts run and how many are only kept. See
 [Interactivity](interactivity.md#frame-scripts-in-actionscript-30) for what the subset covers.

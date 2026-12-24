@@ -44,7 +44,7 @@ fn this() -> Target {
 }
 
 fn on(event: ButtonEvent, actions: Vec<Action>) -> EventHandler {
-    EventHandler { event, actions }
+    EventHandler::new(event, actions)
 }
 
 /// A self-authored interactive movie that exercises the player: a door movie clip with labels
@@ -1145,6 +1145,36 @@ fn both_players_keep_a_field_and_its_variable_one_text() {
     js.eval("P.start()");
     assert_eq!(js.eval("P.typed('51', 'Cy')"), json!("Cy"));
     assert_eq!(js.eval("[P.fieldText('51'), P.fieldText('53'), P.fieldText('54')]"), json!(["Cy", "Cy", "as is"]));
+}
+
+/// A button's own Flash script (ADR 0148), on the main timeline and in a clip, one of them with a
+/// name nothing sets (it doesn't run, and the export says so).
+#[test]
+fn both_players_run_a_buttons_flash_script() {
+    use anicraft_doc::actions::as2::button_handlers;
+    let mut d = Document { stage: anicraft_doc::Stage { width: 200, height: 100, fps: 24.0, background: Rgba::hex(0xffffff) }, ..Document::default() };
+    let button = |id, x, src: &str| inst(id, 200, "", Affine::translate(x, 0.0), button_handlers(src, Some(5)).unwrap());
+    let area = layer(201, vec![kf(0, 4, vec![rect(2001, 0.0, 0.0, 20.0, 20.0, 0x884422)], vec![], "")]);
+    let inner = vec![button(60, 0.0, "on (release) { _root.count += 1; mine = mine + 2; trace(_root.count + mine); gotoAndStop(7); with (_root) { gotoAndPlay(\"b\"); } }")];
+    let card = layer(101, vec![kf(0, 6, inner, vec![], ""), kf(6, 1, vec![], vec![], "")]);
+    d.library = vec![symbol(100, SymbolKind::MovieClip, vec![card]), symbol(200, SymbolKind::Button, vec![area])];
+    let on = vec![
+        inst(50, 100, "card", Affine::translate(100.0, 0.0), vec![]),
+        button(51, 0.0, "on (press, rollOver) { count = count + 1; trace(\"n \" + count); }\non (rollOut) { stop(); nobody(); }"),
+        button(52, 40.0, "on (release) { trace(lost); }"),
+        button(53, 70.0, "on (release) { this._x = 1; getURL(\"x\"); trace(\"past\"); }"),
+    ];
+    d.timeline_mut(0).layers = vec![layer(2, vec![kf(0, 6, on, vec![], ""), kf(6, 3, vec![], vec![], "b")])];
+    d.sanitize();
+    let m = movie(&d, &HtmlOptions::default());
+    assert_eq!(m.report.get(KEPT_SCRIPTS), Some(&2), "{:?}", m.report);
+    let press = |x: f32| vec![Event::Move(at(x, 5.0)), Event::Down(at(x, 5.0)), Event::Up(at(x, 5.0))];
+    let mut script = vec![(press(5.0), vec![]), (press(45.0), vec![]), (vec![], press(75.0)), (press(105.0), vec![])];
+    script.extend((0..8).map(|_| (vec![], vec![])));
+    let lines = compare(&d, &script);
+    for want in ["n 1", "n 2", "past", "5"] {
+        assert!(lines.iter().any(|l| l == want), "never wrote {want:?}: {lines:?}");
+    }
 }
 
 /// The fields movie with the rest of the field API (ADR 0107): `htmlText` set (with hostile

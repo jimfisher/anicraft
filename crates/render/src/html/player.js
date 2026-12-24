@@ -1186,12 +1186,14 @@ var AniCraft = (function () {
     if (vars && name in vars.v) return { ok: vars.v[name] };
     const vt = this.tl.vt || {};
     if (Object.prototype.hasOwnProperty.call(vt, name)) return { ok: defaultOf(vt[name]) };
+    if (this.loose) return { ok: undefined };
     return { err: "`" + name + "` isn't a variable of this timeline" };
   };
   Script.prototype.write = function (name, v) {
     const vt = this.tl.vt || {};
-    if (!Object.prototype.hasOwnProperty.call(vt, name)) return { err: "`" + name + "` isn't a variable of this timeline" };
-    this.r.setVar(this.owner, name, coerce(vt[name], v));
+    const known = Object.prototype.hasOwnProperty.call(vt, name);
+    if (!known && !this.loose) return { err: "`" + name + "` isn't a variable of this timeline" };
+    this.r.setVar(this.owner, name, known ? coerce(vt[name], v) : v);
     return { ok: undefined };
   };
   // A variable of the timeline `at` (player.rs `read_of` and `write_of`).
@@ -1655,6 +1657,16 @@ var AniCraft = (function () {
     if (i < 0) return;
     const where = "Script on frame " + (frame + 1) + " of " + this.timelineName(i);
     this.runCode(owner, this.declsOf(i), null, where, (w, fuel) => runScriptCode(w, code, fuel));
+  };
+  // A button's script on the timeline the button is on (player.rs `run_handler`): it may use
+  // variables the timeline's frame scripts don't declare.
+  Run.prototype.runHandler = function (owner, code, where) {
+    const i = this.indexOf(owner);
+    if (i < 0) return;
+    this.runCode(owner, this.declsOf(i), null, where, (w, fuel) => {
+      w.loose = true;
+      return runScriptCode(w, code, fuel);
+    });
   };
   Run.prototype.runCode = function (owner, tl, ev, where, go) {
     if (this.halted) return;
@@ -3016,7 +3028,10 @@ var AniCraft = (function () {
     const ls = (this.st.listeners.get(n.key) || []).filter((l) => l.ev === event);
     if (!h && ls.length === 0) return;
     const owner = this.nodes[n.owner];
-    if (h && owner) this.runList(owner.path, h[1], false);
+    if (h && owner) {
+      if (h[2]) this.runHandler(owner.path, h[2], "Script for " + event + " on " + (n.name === "" ? "a button" : "“" + n.name + "”"));
+      this.runList(owner.path, h[1], false);
+    }
     for (const l of ls) this.callListener(l, { key: null, target: path, current: path });
     this.settle();
   };

@@ -613,6 +613,9 @@ fn instance_tab(app: &mut App, ui: &mut egui::Ui, e: &Element) {
                 }
             });
         });
+        if let Some(src) = &h.script {
+            event_script(ui, e, h.event, src, &doc);
+        }
         if let Some((new, live)) = edit_list(ui, h.event.key(), &h.actions, &cx) {
             run(app, live, tr_noop!("Edit event"), "actions.set", json!({"element": e.id.0, "event": h.event.key(), "actions": new}));
         }
@@ -631,6 +634,19 @@ fn instance_tab(app: &mut App, ui: &mut egui::Ui, e: &Element) {
             }
         });
     }
+}
+
+/// A script a button had in an older Flash file (ADR 0148), to read: it runs before the event's
+/// actions, and goes with Remove event.
+fn event_script(ui: &mut egui::Ui, e: &Element, ev: ButtonEvent, src: &SourceScript, doc: &Document) {
+    let id = egui::Id::unique(("act_event_script", e.id.0, ev.key()));
+    let links = src.compiled().as_ref().map(|c| anicraft_engine::doc::player::movie_vars(doc).handler_problems(c)).unwrap_or_default();
+    script_status(ui, src, &links, &src.text, id);
+    let mut shown = src.text.as_str();
+    egui::ScrollArea::both().id_salt(id.with("scroll")).max_height(160.0).auto_shrink([false, true]).show(ui, |ui| {
+        let r = ui.add(egui::TextEdit::multiline(&mut shown).id(id).code_editor().desired_width(f32::INFINITY).desired_rows(3));
+        r.named(tr!("Script from Flash"));
+    });
 }
 
 /// An input text field's one event (ADR 0107): what it does each time the viewer changes its

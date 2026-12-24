@@ -5,6 +5,7 @@ use crate::{Session, format};
 use anicraft_doc::actions::{FrameScript, Language};
 use anicraft_doc::{ElementKind, LayerKind, SymbolId, SymbolKind, sample};
 use serde_json::{Value, json};
+use std::sync::Arc;
 
 const AS3: &str = "import flash.events.MouseEvent;\r\n\tstop(); // “wait”\n";
 
@@ -412,4 +413,34 @@ fn fields_embed_glyph_outlines_in_the_html_export() {
     let e = crate::embed::embedded_faces(&doc);
     assert!(e.faces.is_empty() && e.summary[0]["state"] == "not installed", "{:?}", e.summary);
     std::fs::remove_dir_all(&dir).ok();
+}
+
+
+#[test]
+fn a_buttons_flash_script_is_listed_and_stays_when_its_actions_change() {
+    let mut s = Session::new(anicraft_doc::sample::interactive());
+    let find = |s: &Session| {
+        let tl = &s.doc.scenes[0].timeline;
+        tl.layers.iter().flat_map(|l| l.keyframes[0].elements.iter().map(|e| (l.id, e.clone()))).find(|(_, e)| e.name == "play_btn").unwrap()
+    };
+    let (layer, el) = find(&s);
+    let l = s.doc.timeline_mut(0).layer_mut(layer).unwrap();
+    let e = l.keyframe_mut(0).unwrap().elements.iter_mut().find(|e| e.id == el.id).unwrap();
+    if let anicraft_doc::ElementKind::Symbol { events, .. } = &mut Arc::make_mut(e).kind {
+        *events = anicraft_doc::actions::as2::button_handlers("on (release) { play(); }\non (press) { trace(lost); }", Some(5)).unwrap();
+    }
+    let summary = crate::player::script_summary(&s.doc);
+    assert!(summary.iter().any(|l| l.starts_with("Button script runs: ") && l.ends_with("button “play_btn” on click")), "{summary:?}");
+    assert!(summary.iter().any(|l| l.starts_with("Button script not run: ") && l.contains("`lost`")), "{summary:?}");
+    s.execute("layer.select", &json!({"layer": layer.0})).ok();
+    s.layer = layer;
+    s.execute("actions.set", &json!({"element": el.id.0, "event": "click", "actions": [{"op": "trace", "message": "too"}]})).unwrap();
+    let listed = s.execute("actions.list", &json!({})).unwrap();
+    let click = listed["instances"].as_array().unwrap().iter().flat_map(|i| i["events"].as_array().unwrap()).find(|e| e["event"] == "click").unwrap().clone();
+    assert_eq!(click["script"]["text"].as_str().unwrap().trim(), "play();");
+    assert_eq!(click["actions"].as_array().unwrap().len(), 1);
+    s.execute("actions.clear", &json!({"element": el.id.0, "event": "click"})).unwrap();
+    let (_, el) = find(&s);
+    let anicraft_doc::ElementKind::Symbol { events, .. } = &el.kind else { panic!() };
+    assert_eq!(events.iter().map(|h| h.event.key()).collect::<Vec<_>>(), ["press"]);
 }

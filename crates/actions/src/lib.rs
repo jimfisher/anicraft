@@ -467,6 +467,24 @@ pub struct EventHandler {
     pub event: ButtonEvent,
     #[serde(default)]
     pub actions: Vec<Action>,
+    /// The script the button had in an older Flash file (ADR 0148), on the timeline the instance
+    /// is on. It runs before `actions`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub script: Option<Arc<SourceScript>>,
+}
+
+impl EventHandler {
+    pub fn new(event: ButtonEvent, actions: Vec<Action>) -> EventHandler {
+        EventHandler { event, actions, script: None }
+    }
+    /// Whether loading would repair it.
+    pub fn needs_repair(&self) -> bool {
+        check_actions(&self.actions).is_err() || self.script.as_ref().is_some_and(|s| s.check().is_err())
+    }
+    pub fn describe(&self) -> String {
+        let script = self.script.as_ref().map(|s| FrameScript::Source(s.clone()).describe());
+        script.into_iter().chain(self.actions.iter().map(Action::describe)).collect::<Vec<_>>().join("; ")
+    }
 }
 
 /// Repairs loaded handlers: one per event (the first), at most [`MAX_HANDLERS`], their actions
@@ -481,6 +499,7 @@ pub fn sanitize_handlers(list: &mut Vec<EventHandler>) {
     list.truncate(MAX_HANDLERS);
     for h in list.iter_mut() {
         sanitize_actions(&mut h.actions);
+        h.script = h.script.take().filter(|s| s.check().is_ok());
     }
 }
 
@@ -806,7 +825,7 @@ mod tests {
         let mut many: Vec<Action> = (0..1000).map(|_| Action::NextScene).collect();
         sanitize_actions(&mut many);
         assert_eq!(many.len(), MAX_ACTIONS);
-        let mut hs = vec![EventHandler { event: ButtonEvent::Click, actions: vec![] }, EventHandler { event: ButtonEvent::Click, actions: vec![Action::NextScene] }];
+        let mut hs = vec![EventHandler::new(ButtonEvent::Click, vec![]), EventHandler::new(ButtonEvent::Click, vec![Action::NextScene])];
         sanitize_handlers(&mut hs);
         assert_eq!(hs.len(), 1);
     }

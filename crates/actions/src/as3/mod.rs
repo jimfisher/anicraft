@@ -210,6 +210,32 @@ impl MovieVars {
         }
         m
     }
+
+    /// Adds a button's script: it sets the variables of whichever timeline the button is on.
+    pub fn add_handler(&mut self, c: &Compiled) {
+        let names = || c.vars.iter().map(|(n, _)| n).chain(&c.sets_of).cloned();
+        self.all.extend(names());
+        self.from_outside.extend(names());
+    }
+
+    /// Why a button's script doesn't run in this movie: it reads or calls a name that nothing in
+    /// the movie sets or declares. (Which timeline the button is on isn't asked: a symbol that
+    /// holds it can be on several.)
+    pub fn handler_problems(&self, c: &Compiled) -> Vec<Problem> {
+        let at = |f: &Free, m: String| Problem::at(Pos { line: f.line, column: f.column }, m);
+        let mut out: Vec<Problem> = c.functions.iter().map(|f| Problem::at(Pos { line: f.line, column: 1 }, "a function declared in a button's script isn't supported yet")).collect();
+        for f in &c.free {
+            if f.call && !self.functions.contains(&f.name) {
+                out.push(at(f, format!("`{}` isn't a function of any frame script of the movie", f.name)));
+            } else if !f.call && !self.all.contains(&f.name) {
+                out.push(at(f, format!("`{}` is read, but nothing in the movie sets it", f.name)));
+            }
+        }
+        out.extend(c.loaded.iter().map(|l| Problem::at(l.pos, "`ifFrameLoaded` in a button's script isn't supported yet")));
+        out.extend(c.reads_of.iter().filter(|f| !self.all.contains(&f.name)).map(|f| at(f, format!("`{}` of another clip is read, but nothing in the movie sets it", f.name))));
+        out.truncate(MAX_PROBLEMS);
+        out
+    }
 }
 
 impl Decls {

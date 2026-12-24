@@ -462,6 +462,8 @@ struct Bake<'a> {
     notes: BTreeMap<&'static str, BTreeSet<u64>>,
     /// The rules of the variables text fields show; none in a movie without the older ActionScript.
     field_rules: Option<anicraft_doc::actions::as3::ir::Rules>,
+    /// The names the movie's scripts set, once a button's script asks.
+    movie: Option<anicraft_doc::actions::as3::MovieVars>,
 }
 
 impl<'a> Bake<'a> {
@@ -805,11 +807,34 @@ impl<'a> Bake<'a> {
                 // Filters switched off are left out, as the renderer leaves them (ADR 0091).
                 filters_json(filters, &mut o);
                 if !events.is_empty() {
-                    o.insert("ev".into(), Value::Array(events.iter().map(|h| json!([h.event.key(), actions(&h.actions)])).collect()));
+                    let evs = events.iter().map(|h| self.handler(el, h)).collect();
+                    o.insert("ev".into(), Value::Array(evs));
                 }
                 out.push(Value::Object(o));
             }
         }
+    }
+
+    /// What an instance does on one event: `[event, actions, code?]`, the code a button's own
+    /// script (ADR 0148).
+    fn handler(&mut self, el: &Element, h: &anicraft_doc::EventHandler) -> Value {
+        let mut out = vec![json!(h.event.key()), actions(&h.actions)];
+        if let Some(src) = &h.script {
+            let doc = self.doc;
+            let movie = self.movie.get_or_insert_with(|| anicraft_doc::player::movie_vars(doc));
+            match src.compiled() {
+                Ok(c) if movie.handler_problems(c).is_empty() => {
+                    out.push(code(c));
+                    if !c.notes.is_empty() {
+                        self.notes.entry(OUTSIDE_CALLS).or_default().insert(el.id.0);
+                    }
+                }
+                _ => {
+                    self.notes.entry(KEPT_SCRIPTS).or_default().insert(el.id.0);
+                }
+            }
+        }
+        Value::Array(out)
     }
 
     fn sound(&mut self, id: anicraft_doc::SoundId) -> Option<usize> {
@@ -1089,6 +1114,7 @@ pub fn movie(doc: &Document, opts: &HtmlOptions) -> Movie {
         sound_ix: HashMap::new(),
         notes: BTreeMap::new(),
         field_rules: anicraft_doc::bound::rules(doc),
+        movie: None,
     };
     let scenes = doc.scenes.len();
     let mut timelines = Vec::with_capacity(scenes + used.len());
