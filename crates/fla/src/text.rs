@@ -218,6 +218,9 @@ pub struct TextRecord {
     pub runs: Vec<Run>,
     /// What was read the nearest way AniCraft can, or left out, as report kinds.
     pub approximations: Vec<&'static str>,
+    /// The space between static text and its box: [`GUTTER`], and none before Flash 8, where the
+    /// box is the text's own (measured in SWFs published from Flash 5 and 7 files).
+    pub static_gutter: f32,
     /// Where the record ended (the byte after its trailer).
     pub end: usize,
 }
@@ -575,6 +578,7 @@ fn decode_in(r: &mut Reader, at: usize, layout: Layout) -> Result<TextRecord, Te
         selectable: selectable != 0,
         runs,
         approximations,
+        static_gutter: if older { 0.0 } else { GUTTER },
         end: r.at,
     })
 }
@@ -721,7 +725,7 @@ impl TextRecord {
 
     /// The record as a text block and where its box's top-left goes in the record's matrix
     /// space, laid out with `fonts` exactly as the XFL importer lays out the twin element:
-    /// static text as wrapped (fixed width) or auto-size text inside the gutter, dynamic text
+    /// static text as wrapped (fixed width) or auto-size text inside its gutter, dynamic text
     /// as a field (ADR 0066). `None` for static text with nothing to draw (the corpus's
     /// empty statics), or when the computer has no fonts (reported).
     pub fn block(&self, fonts: &Fonts, faces: &mut Faces, report: &mut Report) -> Option<(TextBlock, Vec2)> {
@@ -758,7 +762,7 @@ impl TextRecord {
                 return None;
             }
         }
-        Some((block, Vec2::new(self.left() + GUTTER, self.top() + GUTTER)))
+        Some((block, Vec2::new(self.left() + self.static_gutter, self.top() + self.static_gutter)))
     }
 
     /// A dynamic field: one block with the record's runs, its box from the bounds (or the
