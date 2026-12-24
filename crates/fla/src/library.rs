@@ -124,28 +124,36 @@ impl<'a> Reader<'a> {
     fn flag(&mut self) -> Option<()> {
         (self.u32()? <= 1).then_some(())
     }
-    /// The number an item's common settings start with.
+    /// The number an item's common settings start with, where the edition has them.
     fn settings(&mut self) -> Option<()> {
-        self.expect(self.edition.settings)
+        match self.edition.settings {
+            Some(v) => self.expect(v),
+            None => Some(()),
+        }
     }
-    /// The identity block: u32 6, u32 1, parent id, u32 1, own id.
+    /// The identity block: u32 6 (older versions: 4 or 5), u32 1, parent id, u32 1, own id.
     pub(crate) fn identity(&mut self) -> Option<(ItemId, ItemId)> {
-        self.expect(6)?;
+        self.expect(self.edition.identity)?;
         self.expect(1)?;
         let parent = (self.u32()?, self.u32()?);
         self.expect(1)?;
         let id = (self.u32()?, self.u32()?);
         Some((parent, id))
     }
-    /// A stream name: a bare u8 length, then UTF-16 units.
+    /// A stream name: a bare u8 length, then its characters (some MX files count a closing NUL).
     pub(crate) fn stream_name(&mut self) -> Option<String> {
         let n = usize::from(self.u8()?);
         if n == 0 || n > MAX_STREAM_NAME {
             return None;
         }
-        let units: Vec<u16> = self.take(n * 2)?.as_chunks::<2>().0.iter().map(|c| u16::from_le_bytes(*c)).collect();
-        let s = String::from_utf16(&units).ok()?;
-        (s.chars().all(|c| c.is_ascii_graphic() || c == ' ')).then_some(s)
+        let s = if self.edition.wide {
+            let units: Vec<u16> = self.take(n * 2)?.as_chunks::<2>().0.iter().map(|c| u16::from_le_bytes(*c)).collect();
+            String::from_utf16(&units).ok()?
+        } else {
+            let bytes = self.take(n)?;
+            crate::layout::ansi(bytes.strip_suffix(&[0]).unwrap_or(bytes))
+        };
+        (!s.is_empty() && s.chars().all(|c| c.is_ascii_graphic() || c == ' ')).then_some(s)
     }
 }
 
@@ -157,10 +165,14 @@ pub fn folders(contents: &[u8]) -> Vec<Folder> {
 
 /// [`folders`] in the layout of `edition`.
 pub(crate) fn folders_in(contents: &[u8], edition: Edition) -> Vec<Folder> {
+    let mut mark = edition.folder.to_le_bytes().to_vec();
+    if edition.wide {
+        mark.extend([0xFF, 0xFE, 0xFF]);
+    }
     let mut out = Vec::new();
     let mut i = 0usize;
     while i + 8 <= contents.len() && out.len() < MAX_ITEMS {
-        if contents.get(i..i + 7) == Some(&[0x04, 0x00, 0x00, 0x00, 0xFF, 0xFE, 0xFF][..]) {
+        if contents.get(i..).is_some_and(|rest| rest.starts_with(&mark)) {
             let mut r = Reader::new(contents, i + 4, edition);
             let folder = (|| {
                 // The name is decoded only once the record behind it checks out.
@@ -238,7 +250,7 @@ pub(crate) fn media_items_in(contents: &[u8], edition: Edition, has_stream: impl
     let mut missing = Vec::new();
     let mut i = 2usize;
     while i < contents.len() && out.len() + missing.len() < MAX_ITEMS {
-        if contents.get(i) != Some(&0x06) {
+        if contents.get(i) != Some(&edition.media) {
             i += 1;
             continue;
         }
@@ -273,30 +285,43 @@ pub(crate) fn media_items_in(contents: &[u8], edition: Edition, has_stream: impl
 }
 
 /// A media record's common settings, then its class's own: which it is, and a sound's format
-/// byte and sample count. A sound's own version byte was lower before Flash 8, with
+/// byte and sample count. A sound's own version byte grew from 5 (Flash 4) to 0A (Flash 8) with
 /// the same fields behind it; its count is checked against its data's length before it is used.
 fn media_tail(r: &mut Reader) -> Option<(MediaKind, Option<(u8, u32)>)> {
     r.flag()?;
     r.settings()?;
-    r.u8()?;
-    for _ in 0..3 {
-        r.skip_string()?;
+    match r.edition.settings {
+        None => {}
+        Some(0) => {
+            r.take(3)?;
+            r.expect(1)?;
+        }
+        Some(settings) => {
+            r.u8()?;
+            for _ in 0..3 {
+                r.skip_string()?;
+            }
+            if settings > 3 {
+                r.u8()?;
+            }
+            r.expect(if settings > 3 { 2 } else { 1 })?;
+            for _ in 0..2 {
+                r.skip_string()?;
+            }
+            r.take(8)?;
+            r.expect(1)?;
+            r.expect(0)?;
+            r.expect(u32::MAX)?;
+            if settings > 3 {
+                r.u8()?;
+            }
+            if settings > 5 {
+                r.skip_string()?;
+                r.u8()?;
+            }
+            r.expect(1)?;
+        }
     }
-    r.u8()?;
-    r.expect(2)?;
-    for _ in 0..2 {
-        r.skip_string()?;
-    }
-    r.take(8)?;
-    r.expect(1)?;
-    r.expect(0)?;
-    r.expect(u32::MAX)?;
-    r.u8()?;
-    if r.edition.settings > 5 {
-        r.skip_string()?;
-        r.u8()?;
-    }
-    r.expect(1)?;
     match r.u8()? {
         0x03 => Some((MediaKind::Bitmap, None)),
         0x05..=0x0A => {

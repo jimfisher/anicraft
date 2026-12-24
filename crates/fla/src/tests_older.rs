@@ -1,11 +1,11 @@
-//! Documents of Flash MX 2004 and CS3 (ADR 0147), written here from the
+//! Documents of the versions before Flash 8, and of CS3 (ADR 0147), written here from the
 //! grammar in [`crate::layout`], [`crate::archive`] and [`crate::contents`]: no byte of them is
 //! taken from a real file.
 
 use crate::archive::{self, Node};
-use crate::layout::{Edition, CONTENTS_CS3, CONTENTS_MX2004};
+use crate::layout::{ansi, Edition, CONTENTS_CS3, CONTENTS_FLASH4, CONTENTS_FLASH5, CONTENTS_MX, CONTENTS_MX2004};
 use crate::tests::write;
-use anicraft_doc::{Cap, Document, ElementKind, Paint, SymbolKind, TextKind};
+use anicraft_doc::{Cap, Document, ElementKind, LayerKind, Paint, SymbolKind, TextKind};
 
 /// One product's version bytes, as the writer below puts them down.
 #[derive(Clone, Copy)]
@@ -19,9 +19,12 @@ struct Product {
     tail: u8,
 }
 
+const FLASH4: Product = Product { contents: CONTENTS_FLASH4, base: 1, page: 0x02, layer: 0x08, frame: 0x02, instance: 0x07, tail: 0x12 };
+const FLASH5: Product = Product { contents: CONTENTS_FLASH5, base: 1, page: 0x03, layer: 0x08, frame: 0x02, instance: 0x08, tail: 0x15 };
+const MX: Product = Product { contents: CONTENTS_MX, base: 1, page: 0x03, layer: 0x0A, frame: 0x02, instance: 0x0A, tail: 0x16 };
 const MX2004: Product = Product { contents: CONTENTS_MX2004, base: 2, page: 0x05, layer: 0x0B, frame: 0x02, instance: 0x0E, tail: 0x17 };
 const CS3: Product = Product { contents: CONTENTS_CS3, base: 5, page: 0x07, layer: 0x0B, frame: 0x06, instance: 0x13, tail: 0x1A };
-const ALL: [Product; 2] = [MX2004, CS3];
+const ALL: [Product; 5] = [FLASH4, FLASH5, MX, MX2004, CS3];
 
 /// A stream writer for one product.
 struct W {
@@ -48,6 +51,9 @@ impl W {
     fn u32(&mut self, v: u32) {
         self.bytes(&v.to_le_bytes());
     }
+    fn wide(&self) -> bool {
+        self.p.base >= 2
+    }
     /// A length and characters, without a string's marker.
     fn bare(&mut self, s: &str) {
         self.out.push(s.chars().count() as u8);
@@ -55,11 +61,13 @@ impl W {
     }
     fn chars(&mut self, s: &str) {
         for c in s.chars() {
-            self.u16(c as u16);
+            if self.wide() { self.u16(c as u16) } else { self.out.push(c as u8) }
         }
     }
     fn string(&mut self, s: &str) {
-        self.bytes(&[0xFF, 0xFE, 0xFF]);
+        if self.wide() {
+            self.bytes(&[0xFF, 0xFE, 0xFF]);
+        }
         self.bare(s);
     }
     fn object(&mut self, class: &'static str, kind: u8, point: Option<(i32, i32)>, flag: u8, children: Objects) {
@@ -104,7 +112,7 @@ impl W {
     }
     /// A normal layer's place.
     fn normal(&mut self) {
-        self.bytes(&[0, 0, 0, 1, 0]);
+        self.bytes(if self.p.layer == 0x08 { &[0, 0, 0, 0, 0, 0] } else { &[0, 0, 0, 1, 0] });
     }
     fn matrix(&mut self, tx: i32, ty: i32) {
         for v in [65_536, 0, 0, 65_536, tx, ty] {
@@ -115,7 +123,7 @@ impl W {
     fn squares(&mut self) {
         let older = self.p.base < 4;
         self.matrix(0, 0);
-        self.out.push(0x05);
+        self.out.push(if self.p.tail == 0x12 { 0x04 } else { 0x05 });
         self.u32(8);
         self.u16(2);
         self.bytes(&[0x20, 0x40, 0x60, 0xFF, 0x00, 0x00]);
@@ -154,19 +162,31 @@ impl W {
     }
     fn empty(&mut self) {
         self.matrix(0, 0);
-        self.out.push(0x05);
+        self.out.push(if self.p.tail == 0x12 { 0x04 } else { 0x05 });
         self.bytes(&[0; 9]);
         self.hints();
     }
     fn hints(&mut self) {
-        self.u32(0);
+        if self.p.tail != 0x12 {
+            self.u32(0);
+        }
     }
     /// No actions, as each version says so.
     fn no_actions(&mut self) {
-        self.script("");
+        match self.p.base {
+            1 => {
+                self.u32(0);
+                self.u32(2);
+            }
+            _ => self.script(""),
+        }
     }
     fn script(&mut self, s: &str) {
-        let version = if self.p.base == 5 { 5 } else { 4 };
+        let version = match self.p.base {
+            1 => 1,
+            5 => 5,
+            _ => 4,
+        };
         for v in [version, 1, 77, 0] {
             self.u32(v);
         }
@@ -184,12 +204,16 @@ impl W {
         self.bytes(&[tween, 0x06, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0xFF, 0xFF, 0xFF, 0x3F, 0, 0]);
         self.string(label);
         actions(self);
+        if self.p.tail == 0x12 {
+            self.bytes(&[0; 9]);
+            return;
+        }
         self.bytes(&[0; 12]); // eight bytes, then the label's kind: a name
         self.u16(0);
         self.u32(0);
         self.u16(0);
         self.string("");
-        self.bytes(&vec![0; if self.p.tail == 0x17 { 12 } else { 20 }]);
+        self.bytes(&vec![0; match self.p.tail { 0x15 => 8, 0x16 | 0x17 => 12, _ => 20 }]);
     }
     /// An instance of library item `item`, half transparent.
     fn instance(&mut self, class: &'static str, item: u16, tx: i32) {
@@ -203,6 +227,8 @@ impl W {
         self.string("");
         self.u16(item);
         match self.p.instance {
+            0x07 | 0x0A => self.bytes(&[0; 2]),
+            0x08 => self.bytes(&[0; 13]),
             0x0E => self.bytes(&[0; 5]),
             _ => self.bytes(&[0, 0, 0, 0, 0, 0, 1, 0, 0]),
         }
@@ -210,6 +236,8 @@ impl W {
     /// A text of this version's kind: its flags, variable and one run.
     fn text(&mut self, flags: u16, variable: &str, text: &str, link: &str) {
         let (kind, block) = match self.p.contents {
+            CONTENTS_FLASH5 => (0x05, 0x05),
+            CONTENTS_MX => (0x09, 0x07),
             CONTENTS_MX2004 => (0x0C, 0x0A),
             _ => (0x0D, 0x0C),
         };
@@ -230,15 +258,21 @@ impl W {
         self.bytes(&[0, 0, 1, 0, 0, 1, 0, 2, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]);
         self.bare(link);
         match block {
+            0x05 => {}
+            0x07 => self.bytes(&[0; 4]),
             0x0A => self.bytes(&[0; 5]),
             _ => self.bytes(&[0, 0, 0, 0, 0, 2, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0]),
         }
         self.chars(text);
         self.u16(0);
-        self.string("");
-        self.bytes(&[0; 8]);
-        self.string("");
-        self.string("");
+        if kind >= 0x09 {
+            self.string("");
+            self.bytes(&[0; 8]);
+        }
+        if kind >= 0x0C {
+            self.string("");
+            self.string("");
+        }
         if kind >= 0x0D {
             self.bytes(&[0; 3]);
         }
@@ -248,8 +282,8 @@ impl W {
 const FOLDER: (u32, u32) = (0x3A00_0001, 7);
 
 /// The identity block of an item in `parent`.
-fn identity(w: &mut W, parent: (u32, u32), id: (u32, u32)) {
-    for v in [6, 1, parent.0, parent.1, 1, id.0, id.1] {
+fn identity(w: &mut W, e: Edition, parent: (u32, u32), id: (u32, u32)) {
+    for v in [e.identity, 1, parent.0, parent.1, 1, id.0, id.1] {
         w.u32(v);
     }
 }
@@ -279,17 +313,17 @@ fn contents(p: Product, sound: Option<SoundItem>) -> Vec<u8> {
         w.out.push(kind);
         w.string("");
         w.u32(1);
-        identity(&mut w, parent, (0x3A00_0000, i as u32 + 1));
+        identity(&mut w, e, parent, (0x3A00_0000, i as u32 + 1));
         w.bytes(&[0; 9]);
     }
     if let Some(s) = sound {
         sound_record(&mut w, e, &s);
     }
-    w.u32(4);
+    w.u32(e.folder);
     w.string("cast");
-    identity(&mut w, (0, 0), FOLDER);
+    identity(&mut w, e, (0, 0), FOLDER);
     w.u32(1);
-    w.u32(e.settings);
+    w.u32(e.settings.unwrap_or_default());
     w.bytes(&[0; 40]);
     // The stage: 320 × 240 px, #336699, 15 fps.
     for v in [0u32, 6400, 0, 4800] {
@@ -306,30 +340,40 @@ fn contents(p: Product, sound: Option<SoundItem>) -> Vec<u8> {
 fn sound_record(w: &mut W, e: Edition, s: &SoundItem) {
     w.bytes(&[0xFF, 0xFF, 1, 0, 11, 0]);
     w.bytes(b"CMediaSound");
-    w.out.push(0x06);
+    w.out.push(e.media);
     w.bare(s.stream);
     w.string(s.name);
     w.u16(4);
     w.string(".\\tone.wav");
     w.u32(1);
-    identity(w, (0, 0), (0x3A00_0009, 9));
+    identity(w, e, (0, 0), (0x3A00_0009, 9));
     w.u32(0);
-    w.u32(e.settings);
-    w.out.push(0);
-    (0..3).for_each(|_| w.string(""));
-    w.out.push(0);
-    w.u32(2);
-    (0..2).for_each(|_| w.string(""));
-    w.bytes(&[0; 8]);
-    for v in [1, 0, u32::MAX] {
-        w.u32(v);
+    if let Some(settings) = e.settings {
+        w.u32(settings);
+        if settings == 0 {
+            w.bytes(&[0; 3]);
+        } else {
+            w.out.push(0);
+            (0..3).for_each(|_| w.string(""));
+            if settings > 3 {
+                w.out.push(0);
+            }
+            w.u32(if settings > 3 { 2 } else { 1 });
+            (0..2).for_each(|_| w.string(""));
+            w.bytes(&[0; 8]);
+            for v in [1, 0, u32::MAX] {
+                w.u32(v);
+            }
+            if settings > 3 {
+                w.out.push(0);
+            }
+            if settings > 5 {
+                w.string("");
+                w.out.push(0);
+            }
+        }
+        w.u32(1);
     }
-    w.out.push(0);
-    if e.settings > 5 {
-        w.string("");
-        w.out.push(0);
-    }
-    w.u32(1);
     w.bytes(&[0x07, s.format, 0]);
     w.u32(s.samples);
 }
@@ -363,7 +407,7 @@ fn a_document_of_every_version_opens_whole() {
         assert_eq!((doc.stage.width, doc.stage.height, doc.stage.fps), (320, 240, 15.0), "{v}");
         assert_eq!((doc.stage.background.g * 255.0).round(), 102.0, "{v}");
         assert_eq!(doc.scenes.len(), 1, "{v}");
-        assert_eq!(doc.scenes[0].name, "Sc\u{e8}ne", "{v}");
+        assert_eq!(doc.scenes[0].name, "Sc\u{e8}ne", "{v}: 8-bit and UTF-16 names both read");
         let hero = &doc.library[0];
         assert_eq!((hero.name.as_str(), hero.kind), ("h\u{e9}ros", SymbolKind::MovieClip), "{v}");
         assert_eq!(doc.library_tree.folders.iter().map(|f| f.name.as_str()).collect::<Vec<_>>(), ["cast"], "{v}");
@@ -405,12 +449,118 @@ fn older_fills_and_strokes_read_with_their_gradient_dashes_and_round_ends() {
     }
 }
 
+/// Flash 5's own "stop" and "go to and play" in a list.
+fn listed_actions(w: &mut W) {
+    for v in [0, 0, 5, 2, 0x02] {
+        w.u32(v);
+    }
+    w.u32(0x00);
+    w.u32(1);
+    w.u32(1);
+    w.string("Scene 2");
+    w.string("start");
+    w.u32(0);
+}
+
+#[test]
+fn flash_5_action_lists_are_stepped_over_and_counted() {
+    let page = W::new(FLASH5).page(&|w| w.layer("a", &W::normal, &|w| {
+        w.frame(1, 0, "one", &W::empty, &listed_actions, &nothing);
+        w.frame(1, 0, "two", &W::empty, &W::no_actions, &|w| {
+            w.instance("CPicSprite", 9, 0);
+            w.out.push(0x03);
+            listed_actions(w);
+            w.string("player");
+            w.u32(1);
+            w.string("");
+            w.instance("CPicButton", 9, 0);
+            w.out.push(0x05);
+            listed_actions(w);
+            w.out.push(0);
+        });
+    }));
+    let (doc, report) = open(FLASH5, page);
+    let k = &doc.scenes[0].timeline.layers[0].keyframes;
+    assert_eq!(k.iter().map(|k| k.label.as_str()).collect::<Vec<_>>(), ["one", "two"]);
+    assert_eq!(k[1].elements.iter().map(|e| e.name.as_str()).collect::<Vec<_>>(), ["player", ""]);
+    assert!(k[0].script.is_none(), "a list isn't passed off as a script");
+    assert_eq!(report.skipped.get("frame actions stored as a list, from Flash 5 and earlier (left out)"), Some(&1));
+    assert_eq!(report.skipped.get("scripts on instances (left out; frame scripts are kept)"), Some(&2));
+    assert_eq!(report.skipped.len(), 2, "{:?}", report.skipped);
+}
+
+#[test]
+fn a_keyframe_whose_actions_do_not_decode_keeps_its_place_and_artwork() {
+    let unknown = |w: &mut W| {
+        for v in [1, 0x109, 3, 9, 9, 9] {
+            w.u32(v);
+        }
+    };
+    for p in [FLASH4, FLASH5, MX] {
+        let page = W::new(p).page(&|w| w.layer("a", &W::normal, &|w| {
+            w.frame(5, 0, "one", &W::squares, &unknown, &nothing);
+            w.frame(2, 0, "two", &W::empty, &unknown, &nothing);
+        }));
+        let (doc, report) = open(p, page);
+        let k = &doc.scenes[0].timeline.layers[0].keyframes;
+        assert_eq!(k.iter().map(|k| (k.start, k.duration, k.elements.len())).collect::<Vec<_>>(), [(0, 5, 3), (5, 2, 0)]);
+        assert_eq!(report.skipped.get("frame actions stored as a list, from Flash 5 and earlier (left out)"), Some(&2));
+    }
+}
+
 #[test]
 fn scripts_from_before_actionscript_3_are_kept_as_what_they_are() {
-    let page = W::new(MX2004).page(&|w| w.layer("a", &W::normal, &|w| w.frame(1, 0, "", &W::empty, &|w| w.script("stop();"), &nothing)));
-    let (doc, report) = open(MX2004, page);
-    assert!(doc.scenes[0].timeline.layers[0].keyframes[0].script.is_some());
-    assert_eq!(report.kept.get(&format!("frame scripts in {}", anicraft_doc::Language::ActionScript1or2.label())), Some(&1));
+    for p in [MX, MX2004] {
+        let page = W::new(p).page(&|w| w.layer("a", &W::normal, &|w| w.frame(1, 0, "", &W::empty, &|w| w.script("stop();"), &nothing)));
+        let (doc, report) = open(p, page);
+        assert!(doc.scenes[0].timeline.layers[0].keyframes[0].script.is_some());
+        assert_eq!(report.kept.get(&format!("frame scripts in {}", anicraft_doc::Language::ActionScript1or2.label())), Some(&1));
+    }
+}
+
+#[test]
+fn flash_5_layers_name_their_guide_and_their_mask() {
+    // Bottom first: a masked layer written with its mask in place, then the mask, a guided
+    // layer written with its guide in place, then the guide.
+    let place = |kind: u8, guide: Objects, mask: Objects, is_mask: u8, w: &mut W| {
+        w.out.push(kind);
+        guide(w);
+        mask(w);
+        w.out.push(is_mask);
+    };
+    let none: Objects = &|w: &mut W| w.u16(0);
+    let blank: Objects = &|w: &mut W| w.frame(1, 0, "", &W::empty, &W::no_actions, &nothing);
+    let mut numbers = Vec::new();
+    let mask: Objects = &|w| w.layer("mask", &|w| place(0, none, none, 1, w), &nothing);
+    let guide: Objects = &|w| w.layer("guide", &|w| place(1, none, none, 0, w), &nothing);
+    let mut w = W::new(FLASH5);
+    // The parents' object numbers: read once, then referred to.
+    for _ in 0..2 {
+        let refs = numbers.clone();
+        let seen = std::cell::RefCell::new(Vec::new());
+        w = W::new(FLASH5);
+        let layers: Objects = &|w| {
+            w.layer("masked", &|w| place(0, none, &|w| {
+                seen.borrow_mut().push(w.count);
+                mask(w);
+            }, 0, w), blank);
+            w.u16(refs.first().copied().unwrap_or(1));
+            w.layer("guided", &|w| place(2, &|w| {
+                seen.borrow_mut().push(w.count);
+                guide(w);
+            }, none, 0, w), blank);
+            w.u16(refs.get(1).copied().unwrap_or(1));
+        };
+        w.object("CPicPage", FLASH5.page, None, 0, layers);
+        numbers = seen.into_inner();
+    }
+    let (doc, report) = open(FLASH5, w.out);
+    assert!(report.skipped.is_empty(), "{:?}", report.skipped);
+    let layers = &doc.scenes[0].timeline.layers;
+    let find = |n: &str| layers.iter().find(|l| l.name == n).unwrap_or_else(|| panic!("no {n}"));
+    assert_eq!((find("mask").kind, find("guide").kind), (LayerKind::Mask, LayerKind::Guide));
+    assert_eq!(find("masked").parent, Some(find("mask").id));
+    assert_eq!(find("guided").parent, Some(find("guide").id));
 }
 
 fn texts(doc: &Document) -> Vec<anicraft_doc::TextBlock> {
@@ -422,7 +572,7 @@ fn texts(doc: &Document) -> Vec<anicraft_doc::TextBlock> {
 
 #[test]
 fn texts_of_every_version_read_with_their_run_link_and_field() {
-    for p in ALL {
+    for p in [FLASH5, MX, MX2004, CS3] {
         let page = W::new(p).page(&|w| w.layer("a", &W::normal, &|w| w.frame(1, 0, "", &W::empty, &W::no_actions, &|w| {
             w.text(0, "", "d\u{e9}j\u{e0} vu", "page.html");
             if p.base < 4 {
@@ -453,7 +603,7 @@ fn texts_of_every_version_read_with_their_run_link_and_field() {
 
 #[test]
 fn a_group_with_a_moved_point_that_ends_in_a_text_reads_whole() {
-    for p in ALL {
+    for p in [MX, MX2004, CS3] {
         let page = W::new(p).page(&|w| w.layer("a", &W::normal, &|w| w.frame(1, 0, "", &W::empty, &W::no_actions, &|w| {
             w.object("CPicShape", w.p.frame, Some((300, 400)), 0, &|w| w.text(0, "", "Hi", ""));
             w.squares();
@@ -472,9 +622,33 @@ fn a_group_with_a_moved_point_that_ends_in_a_text_reads_whole() {
 }
 
 #[test]
+fn a_group_with_a_moved_point_ends_after_an_unread_member() {
+    // Flash 4's artwork has no list of cubic hints after it, so none is asked for.
+    for p in ALL {
+        let page = W::new(p).page(&|w| w.layer("a", &W::normal, &|w| w.frame(1, 0, "", &W::empty, &W::no_actions, &|w| {
+            w.object("CPicShape", w.p.frame, Some((300, 400)), 0, &|w| {
+                w.instance("CPicSymbol", 9, 0);
+                w.object("CPicNewer", 0x7E, None, 0, &nothing);
+                w.bytes(&[0x7E; 5]);
+            });
+            w.squares();
+            w.instance("CPicSymbol", 9, 0);
+        })));
+        let graph = archive::parse(&page).expect("parses");
+        let group = graph.nodes.iter().find_map(|n| match n {
+            Node::Shape(s) => Some(s),
+            _ => None,
+        });
+        let group = group.unwrap_or_else(|| panic!("{:#04x}: the group", p.contents));
+        assert_eq!((group.members.len(), group.record.is_some()), (2, true), "{:#04x}", p.contents);
+        assert_eq!(graph.nodes.iter().filter(|n| matches!(n, Node::Instance(_))).count(), 2, "{:#04x}: and what follows the group", p.contents);
+    }
+}
+
+#[test]
 fn a_file_may_hold_symbols_last_saved_by_an_older_version() {
-    // CS3 saves only what changed: its scene is its own, the symbol still MX 2004's.
-    let file = write(&[("Contents", contents(CS3, None)), ("Page 1", scene(CS3)), ("Symbol 9", symbol(MX2004))]);
+    // CS3 saves only what changed: its scene is its own, the symbol still Flash 5's.
+    let file = write(&[("Contents", contents(CS3, None)), ("Page 1", scene(CS3)), ("Symbol 9", symbol(FLASH5))]);
     let (doc, report) = crate::import(&file).expect("opens");
     assert!(report.skipped.is_empty(), "{:?}", report.skipped);
     assert_eq!(doc.library[0].timeline.layers[0].keyframes[0].elements.len(), 3);
@@ -482,10 +656,10 @@ fn a_file_may_hold_symbols_last_saved_by_an_older_version() {
 
 #[test]
 fn one_stream_never_mixes_two_versions() {
-    let mut page = scene(MX2004);
+    let mut page = scene(FLASH5);
     let at = page.windows(9).position(|w| w == b"CPicLayer").expect("a layer") + 9;
-    assert_eq!(page[at], 2);
-    page[at] = 5;
+    assert_eq!(page[at], 1);
+    page[at] = 2;
     assert!(archive::parse(&page).is_err());
 }
 
@@ -501,10 +675,23 @@ fn sounds_come_in_from_every_settings_layout() {
 }
 
 #[test]
+fn a_name_that_counts_its_closing_nul_still_finds_its_stream() {
+    let item = SoundItem { stream: "Media 4\0", name: "tone", format: 0x0E, samples: 1 };
+    let file = write(&[("Contents", contents(MX, Some(item))), ("Page 1", scene(MX)), ("Symbol 9", symbol(MX)), ("Media 4", vec![1, 0])]);
+    let (doc, _) = crate::import(&file).expect("opens");
+    assert_eq!(doc.sounds.len(), 1);
+}
+
+#[test]
+fn eight_bit_characters_read_as_windows_1252() {
+    assert_eq!(ansi(b"caf\xe9 \x80 \x93ok\x94 \x99"), "caf\u{e9} \u{20ac} \u{201c}ok\u{201d} \u{2122}");
+}
+
+#[test]
 fn a_version_never_seen_is_refused_by_its_number() {
-    let mut c = contents(MX2004, None);
+    let mut c = contents(MX, None);
     c[0] = 0x2A;
-    let e = crate::import(&write(&[("Contents", c), ("Page 1", scene(MX2004))])).expect_err("refused");
+    let e = crate::import(&write(&[("Contents", c), ("Page 1", scene(MX))])).expect_err("refused");
     assert!(e.to_string().contains("0x2a"), "{e}");
 }
 
@@ -514,7 +701,9 @@ fn older_documents_cut_short_or_damaged_anywhere_never_panic() {
         let page = W::new(p).page(&|w| w.layer("a", &W::normal, &|w| {
             w.frame(2, 1, "x", &W::squares, &W::no_actions, &|w| {
                 w.instance("CPicSymbol", 9, 0);
-                w.text(0, "", "Hi", "");
+                if p.contents != CONTENTS_FLASH4 {
+                    w.text(0, "", "Hi", "");
+                }
             });
             w.frame(1, 0, "", &W::empty, &W::no_actions, &nothing);
         }));

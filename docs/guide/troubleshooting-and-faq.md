@@ -190,8 +190,8 @@ damaged preferences file never stops AniCraft from starting: it falls back to th
   icon, or use **Open With › AniCraft**, whether AniCraft is running or not. If you have unsaved
   changes, AniCraft asks first. This is new and still being checked on real Macs; if it doesn't
   work for you, use **File › Open…** and please report it.
-* **An old `.fla`**: files saved by Flash MX 2004 to CS4 open, with a few things left out (see
-  [Flash MX 2004 to CS4 files](opening-animate-files.md#flash-mx-2004-to-cs4-files)). Files from Flash MX or
+* **An old `.fla`**: files saved by Flash 4 to CS4 open, with a few things left out (see
+  [Flash 4 to CS4 files](opening-animate-files.md#flash-4-to-cs4-files)). Files from Flash 3 or
   earlier can't be opened yet. AniCraft says so; open the file in a later Flash or in Animate,
   save it again, then open that copy.
 * **A damaged `.fla`**: AniCraft refuses it with a sentence that says what is wrong, and never

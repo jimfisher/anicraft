@@ -1,4 +1,4 @@
-//! `Contents` in the versions other than Flash 8's: Flash MX 2004 and CS3 (ADR 0147).
+//! `Contents` in the versions other than Flash 8's: Flash 4, 5, MX, MX 2004 and CS3 (ADR 0147).
 //!
 //! The records are Flash 8's ([`crate::doc`], [`crate::library`]) with the version bytes
 //! [`Edition`] lists. A scene and a library symbol are one record, told apart by its stream's
@@ -9,6 +9,7 @@
 //! u32 item id · u8 type (0 graphic, 1 button, 2 movie clip) · string · u32 1 · identity
 //! ```
 //!
+//! Before MX 2004 the strings are 8-bit; some MX files count a closing NUL in a stream's name.
 //! The stage is the only rectangle followed, 39 bytes after it starts, by the fourteen bytes
 //! [`AFTER_STAGE`]; its colour is at 53 and its frame rate (16.16) at 61, in every version.
 
