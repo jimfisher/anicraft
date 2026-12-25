@@ -205,6 +205,7 @@ fn a_linked_text_keeps_its_words_and_its_link() {
     assert_eq!(block.styled_runs().iter().filter(|r| r.style.url == "page.html").count(), 1);
     assert!(block.styled_runs().iter().all(|r| !r.style.url.contains("javascript")));
     assert_eq!(report.skipped.get("links with an address AniCraft can't use (their text is kept)"), Some(&1));
+    assert_eq!(report.skipped.get("the window a link opens in (the link itself is kept)"), Some(&1));
 }
 
 #[test]
