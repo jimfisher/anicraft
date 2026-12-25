@@ -289,7 +289,7 @@ fn oracle_fill_path(rec: &ShapeRecord, style: u16) -> Path {
         }
     }
     let mut used = vec![false; segs.len()];
-    let (mut loops, mut open): (Vec<Vec<Seg>>, Vec<Vec<Seg>>) = (Vec::new(), Vec::new());
+    let mut path = Path::new();
     // Unused segments leaving a vertex, less those arriving: above 0 after a gap.
     let leaving = |used: &[bool], v: (i64, i64)| -> i64 {
         let unused = || segs.iter().zip(used).filter(|(_, u)| !**u).map(|(s, _)| s);
@@ -301,41 +301,18 @@ fn oracle_fill_path(rec: &ShapeRecord, style: u16) -> Path {
         if used[first] || key(start.from) == key(start.to) || (gaps_first && leaving(&used, key(start.from)) <= 0) {
             continue;
         }
-        let mut run = vec![*start];
-        used[first] = true;
-        while key(run[run.len() - 1].to) != key(start.from) {
-            match by_start.get(&key(run[run.len() - 1].to)).and_then(|v| v.iter().copied().find(|&j| !used[j])) {
-                Some(j) => {
-                    used[j] = true;
-                    run.push(segs[j]);
-                }
+        path.move_to(start.from);
+        let mut at = first;
+        while let Some(s) = segs.get(at) {
+            used[at] = true;
+            push(&mut path, s);
+            if key(s.to) == key(start.from) {
+                break;
+            }
+            match by_start.get(&key(s.to)).and_then(|v| v.iter().copied().find(|&j| !used[j])) {
+                Some(j) => at = j,
                 None => break,
             }
-        }
-        if key(run[run.len() - 1].to) == key(start.from) { loops.push(run) } else { open.push(run) }
-    }
-    // The open runs joined into loops, then the loops that closed by themselves.
-    let ends: Vec<_> = open.iter().map(|r| (r[0].from, r[r.len() - 1].to)).collect();
-    let next = anicraft_geom::gaps::bridge(&ends);
-    let mut joined = Vec::new();
-    let mut taken = vec![false; open.len()];
-    for first in 0..open.len() {
-        let (mut at, mut whole) = (first, Vec::new());
-        while !taken[at] {
-            taken[at] = true;
-            whole.push(open[at].clone());
-            at = next[at];
-        }
-        joined.push(whole);
-    }
-    let mut path = Path::new();
-    for whole in joined.into_iter().filter(|w| !w.is_empty()).chain(loops.into_iter().map(|l| vec![l])) {
-        path.move_to(whole[0][0].from);
-        for (i, run) in whole.iter().enumerate() {
-            if i > 0 {
-                path.line_to(run[0].from);
-            }
-            run.iter().for_each(|s| push(&mut path, s));
         }
         path.close();
     }
@@ -438,19 +415,16 @@ fn a_small_gap_in_an_outline_costs_only_the_gap() {
 }
 
 #[test]
-fn two_gaps_in_an_outline_cost_only_the_gaps() {
-    // A 10 px square missing 1 px at two opposite corners: each half's end is next to the other's
-    // start, and closed on its own would cut the middle out.
-    let at = [(0.0, 0.0), (10.0, 0.0), (10.0, 9.0), (10.0, 10.0), (0.0, 10.0), (0.0, 1.0)].map(|(x, y)| Vec2::new(x, y));
+fn two_shapes_whose_open_sides_face_each_other_stay_apart() {
+    // Two 10 px squares 2 px apart, each missing the side towards the other.
     let mut rec = crowded_shape(0, 0);
-    for i in [0, 1, 3, 4] {
-        rec.edges.push(Edge { stroke: 0, fill_left: 0, fill_right: 1, seg: Seg { from: at[i], ctrl: None, to: at[i + 1] } });
+    for side in [[(10.0, 10.0), (0.0, 10.0), (0.0, 0.0), (10.0, 0.0)], [(12.0, 0.0), (22.0, 0.0), (22.0, 10.0), (12.0, 10.0)]] {
+        let at = side.map(|(x, y)| Vec2::new(x, y));
+        rec.edges.extend((0..3).map(|i| Edge { stroke: 0, fill_left: 0, fill_right: 1, seg: Seg { from: at[i], ctrl: None, to: at[i + 1] } }));
     }
     let shapes = rec.shapes();
-    assert_eq!(shapes.len(), 1);
-    for (x, y) in [(1.0, 1.5), (9.0, 1.0), (5.0, 5.0), (1.0, 9.0), (9.0, 8.5)] {
-        assert!(shapes[0].path.contains(Vec2::new(x, y), &Affine::IDENTITY, anicraft_geom::FillRule::EvenOdd), "({x}, {y}) is filled");
-    }
+    let filled = |x: f32| shapes.iter().any(|s| s.path.contains(Vec2::new(x, 5.0), &Affine::IDENTITY, anicraft_geom::FillRule::EvenOdd));
+    assert_eq!([5.0, 11.0, 17.0].map(filled), [true, false, true]);
 }
 
 #[test]
