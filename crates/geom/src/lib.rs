@@ -10,6 +10,7 @@ pub mod clip;
 pub mod curve;
 pub mod edit;
 pub mod envelope;
+pub mod gaps;
 pub mod morph;
 pub mod outline;
 pub mod planar;

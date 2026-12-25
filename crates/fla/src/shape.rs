@@ -434,8 +434,9 @@ fn push(path: &mut Path, s: &Seg) {
 /// ever become used, so the cursor never has to look back).
 ///
 /// Where an outline has a gap, more segments leave the vertex after it than arrive there. Those
-/// start first, so a run goes from one side of the gap to the other and closing it bridges only
-/// the gap; begun anywhere else, it would close straight across the shape.
+/// start first, so a run goes from one gap to the next; begun anywhere else, closing it would cut
+/// straight across the shape. With several gaps, the runs are joined by the shortest bridges
+/// ([`anicraft_geom::gaps::bridge`]).
 fn fill_loops(segs: &[Seg]) -> Path {
     let mut by_start: HashMap<(i64, i64), (usize, Vec<usize>)> = HashMap::new();
     let mut unmatched: HashMap<(i64, i64), i64> = HashMap::new(); // segments leaving less arriving
@@ -448,7 +449,7 @@ fn fill_loops(segs: &[Seg]) -> Path {
         }
     }
     let mut used = vec![false; segs.len()];
-    let mut path = Path::new();
+    let (mut loops, mut open): (Vec<Vec<usize>>, Vec<Vec<usize>>) = (Vec::new(), Vec::new());
     for gaps_first in [true, false] {
         for (first, start) in segs.iter().enumerate() {
             if used.get(first).copied().unwrap_or(true) || key(start.from) == key(start.to) {
@@ -457,30 +458,71 @@ fn fill_loops(segs: &[Seg]) -> Path {
             if gaps_first && unmatched.get(&key(start.from)).is_none_or(|&n| n <= 0) {
                 continue;
             }
-            let closed = fill_loop(segs, first, &mut by_start, &mut used, &mut path);
-            if !closed && let Some(n) = unmatched.get_mut(&key(start.from)) {
-                *n -= 1;
+            let (run, closed) = fill_run(segs, first, &mut by_start, &mut used);
+            if closed {
+                loops.push(run);
+            } else {
+                open.push(run);
+                if let Some(n) = unmatched.get_mut(&key(start.from)) {
+                    *n -= 1;
+                }
             }
         }
+    }
+    let mut path = Path::new();
+    push_open(&mut path, segs, &open);
+    for run in &loops {
+        push_run(&mut path, segs, run, true);
+        path.close();
     }
     path
 }
 
-/// One run of [`fill_loops`] from segment `first`, added to `path` and closed: whether it came
-/// back to its start by itself.
-fn fill_loop(segs: &[Seg], first: usize, by_start: &mut HashMap<(i64, i64), (usize, Vec<usize>)>, used: &mut [bool], path: &mut Path) -> bool {
-    let Some(start) = segs.get(first) else { return true };
-    path.move_to(start.from);
+/// The segments of `run` in turn, from their own start (`fresh`) or a line to it.
+fn push_run(path: &mut Path, segs: &[Seg], run: &[usize], fresh: bool) {
+    for (i, s) in run.iter().filter_map(|&i| segs.get(i)).enumerate() {
+        match (i, fresh) {
+            (0, true) => path.move_to(s.from),
+            (0, false) => path.line_to(s.from),
+            _ => path,
+        };
+        push(path, s);
+    }
+}
+
+/// The open runs of an outline, joined across its gaps into closed loops.
+fn push_open(path: &mut Path, segs: &[Seg], open: &[Vec<usize>]) {
+    let end = |i: Option<&usize>| i.and_then(|&i| segs.get(i));
+    let ends: Vec<_> = open.iter().filter_map(|run| Some((end(run.first())?.from, end(run.last())?.to))).collect();
+    let mut next: Vec<Option<usize>> = anicraft_geom::gaps::bridge(&ends).into_iter().map(Some).collect();
+    for first in 0..open.len() {
+        let mut at = first;
+        // Each run is taken once; a loop's last one leads back to its first.
+        while let Some(then) = next.get_mut(at).and_then(Option::take) {
+            if let Some(run) = open.get(at) {
+                push_run(path, segs, run, at == first);
+            }
+            if then == first {
+                path.close();
+            }
+            at = then;
+        }
+    }
+}
+
+/// One run of [`fill_loops`] from segment `first`: its segments, and whether it came back to its
+/// start by itself.
+fn fill_run(segs: &[Seg], first: usize, by_start: &mut HashMap<(i64, i64), (usize, Vec<usize>)>, used: &mut [bool]) -> (Vec<usize>, bool) {
+    let mut run = Vec::new();
+    let Some(start) = segs.get(first) else { return (run, true) };
     let mut at = first;
-    let mut closed = false;
     while let Some(s) = segs.get(at) {
         if let Some(u) = used.get_mut(at) {
             *u = true;
         }
-        push(path, s);
+        run.push(at);
         if key(s.to) == key(start.from) {
-            closed = true;
-            break;
+            return (run, true);
         }
         let next = by_start.get_mut(&key(s.to)).and_then(|(cursor, list)| {
             while list.get(*cursor).is_some_and(|&j| used.get(j).copied().unwrap_or(true)) {
@@ -493,8 +535,7 @@ fn fill_loop(segs: &[Seg], first: usize, by_start: &mut HashMap<(i64, i64), (usi
             None => break,
         }
     }
-    path.close();
-    closed
+    (run, false)
 }
 
 /// Stroke segments in drawing order, a new subpath wherever one doesn't start at the last's end.

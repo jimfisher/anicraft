@@ -100,11 +100,12 @@ pub fn fill_path(edges: &[Edge], style: u32) -> Path {
 }
 
 /// [`fill_path`], and how many of its loops don't come back to their start: part of the outline
-/// is missing there, and the loop is closed straight across the gap.
+/// is missing there, and the gap is bridged by a straight line.
 ///
 /// Where an outline has a gap, more segments leave the vertex after it than arrive there. Those
-/// start first, so a loop goes from one side of the gap to the other and closing it bridges only
-/// the gap; begun anywhere else, it would close straight across the shape.
+/// start first, so a run goes from one gap to the next; begun anywhere else, closing it would cut
+/// straight across the shape. With several gaps, the runs are joined by the shortest bridges
+/// ([`anicraft_geom::gaps::bridge`]).
 pub fn fill_region(edges: &[Edge], style: u32) -> (Path, usize) {
     let mut segs: Vec<Seg> = Vec::new();
     for e in edges {
@@ -126,8 +127,7 @@ pub fn fill_region(edges: &[Edge], style: u32) -> (Path, usize) {
         }
     }
     let mut used = vec![false; segs.len()];
-    let mut path = Path::new();
-    let mut gaps = 0;
+    let (mut loops, mut open): (Vec<Vec<usize>>, Vec<Vec<usize>>) = (Vec::new(), Vec::new());
     for gaps_first in [true, false] {
         for (first, start) in segs.iter().enumerate() {
             if used.get(first).copied().unwrap_or(true) || key(start.from) == key(start.to) {
@@ -136,32 +136,71 @@ pub fn fill_region(edges: &[Edge], style: u32) -> (Path, usize) {
             if gaps_first && unmatched.get(&key(start.from)).is_none_or(|&n| n <= 0) {
                 continue;
             }
-            if !fill_loop(&segs, first, &by_start, &mut used, &mut path) {
-                gaps += 1;
+            let (run, closed) = fill_run(&segs, first, &by_start, &mut used);
+            if closed {
+                loops.push(run);
+            } else {
+                open.push(run);
                 if let Some(n) = unmatched.get_mut(&key(start.from)) {
                     *n -= 1;
                 }
             }
         }
     }
-    (path, gaps)
+    let mut path = Path::new();
+    push_open(&mut path, &segs, &open);
+    for run in &loops {
+        push_run(&mut path, &segs, run, true);
+        path.close();
+    }
+    (path, open.len())
 }
 
-/// One loop of [`fill_region`] from segment `first`, added to `path` and closed: whether it came
-/// back to its start by itself.
-fn fill_loop(segs: &[Seg], first: usize, by_start: &HashMap<(i64, i64), Vec<usize>>, used: &mut [bool], path: &mut Path) -> bool {
-    let Some(start) = segs.get(first) else { return true };
-    path.move_to(start.from);
+/// The segments of `run` in turn, from their own start (`fresh`) or a line to it.
+fn push_run(path: &mut Path, segs: &[Seg], run: &[usize], fresh: bool) {
+    for (i, s) in run.iter().filter_map(|&i| segs.get(i)).enumerate() {
+        match (i, fresh) {
+            (0, true) => path.move_to(s.from),
+            (0, false) => path.line_to(s.from),
+            _ => path,
+        };
+        push_seg(path, s);
+    }
+}
+
+/// The open runs of an outline, joined across its gaps into closed loops.
+fn push_open(path: &mut Path, segs: &[Seg], open: &[Vec<usize>]) {
+    let end = |i: Option<&usize>| i.and_then(|&i| segs.get(i));
+    let ends: Vec<_> = open.iter().filter_map(|run| Some((end(run.first())?.from, end(run.last())?.to))).collect();
+    let mut next: Vec<Option<usize>> = anicraft_geom::gaps::bridge(&ends).into_iter().map(Some).collect();
+    for first in 0..open.len() {
+        let mut at = first;
+        // Each run is taken once; a loop's last one leads back to its first.
+        while let Some(then) = next.get_mut(at).and_then(Option::take) {
+            if let Some(run) = open.get(at) {
+                push_run(path, segs, run, at == first);
+            }
+            if then == first {
+                path.close();
+            }
+            at = then;
+        }
+    }
+}
+
+/// One run of [`fill_region`] from segment `first`: its segments, and whether it came back to its
+/// start by itself.
+fn fill_run(segs: &[Seg], first: usize, by_start: &HashMap<(i64, i64), Vec<usize>>, used: &mut [bool]) -> (Vec<usize>, bool) {
+    let mut run = Vec::new();
+    let Some(start) = segs.get(first) else { return (run, true) };
     let mut at = first;
-    let mut closed = false;
     while let Some(s) = segs.get(at) {
         if let Some(u) = used.get_mut(at) {
             *u = true;
         }
-        push_seg(path, s);
+        run.push(at);
         if key(s.to) == key(start.from) {
-            closed = true;
-            break;
+            return (run, true);
         }
         let next = by_start.get(&key(s.to)).and_then(|v| v.iter().copied().find(|&j| !used.get(j).copied().unwrap_or(true)));
         match next {
@@ -169,8 +208,7 @@ fn fill_loop(segs: &[Seg], first: usize, by_start: &HashMap<(i64, i64), Vec<usiz
             None => break,
         }
     }
-    path.close();
-    closed
+    (run, false)
 }
 
 /// The stroked edges of stroke style `style`, in drawing order.
@@ -246,6 +284,18 @@ mod tests {
         let (p, gaps) = fill_region(&edges, 1);
         assert_eq!(gaps, 1, "one gap, bridged once");
         for (x, y) in [(1.0, 1.5), (9.0, 1.0), (5.0, 5.0), (1.0, 9.0), (9.0, 9.0)] {
+            assert!(p.contains(Vec2::new(x, y), &anicraft_geom::Affine::IDENTITY, anicraft_geom::FillRule::EvenOdd), "({x}, {y}) is filled");
+        }
+    }
+
+    #[test]
+    fn two_gaps_in_an_outline_cost_only_the_gaps() {
+        // A 10 px square missing 1 px at two opposite corners: each half's end is next to the
+        // other's start, and closed on its own would cut the middle out.
+        let edges = [Edge { fill_left: 0, fill_right: 1, stroke: 0, segs: parse("!0 0|200 0|200 180!200 200|0 200|0 20") }];
+        let (p, gaps) = fill_region(&edges, 1);
+        assert_eq!(gaps, 2, "each bridged once");
+        for (x, y) in [(1.0, 1.5), (9.0, 1.0), (5.0, 5.0), (1.0, 9.0), (9.0, 8.5)] {
             assert!(p.contains(Vec2::new(x, y), &anicraft_geom::Affine::IDENTITY, anicraft_geom::FillRule::EvenOdd), "({x}, {y}) is filled");
         }
     }
