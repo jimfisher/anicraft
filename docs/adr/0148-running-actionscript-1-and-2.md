@@ -7,10 +7,11 @@
 
 ## Context
 
-Documents from before Flash CS3 usually carry ActionScript 1.0 or 2.0. Their frame scripts are kept
-on opening, but none of them runs: `SourceScript::compiled` refuses
-`ActionScript1or2` whole. An old file opens as a still picture of itself. #293 asks for these
-scripts to run.
+Documents from before Flash CS3 usually carry ActionScript 1.0 or 2.0, and later ones may. AniCraft
+opens binary `.fla` files in Flash 8's format; those of Flash MX 2004 and earlier are refused (#289).
+In the files that open, frame scripts are kept but none in ActionScript 1.0 or 2.0 runs:
+`SourceScript::compiled` refuses `ActionScript1or2` whole. A movie with a `stop()` plays straight
+past it. #293 asks for these scripts to run.
 
 The simplest of these scripts only steer the timeline (`play`, `stop`, `gotoAndPlay`). Others add
 variables, `if`, clip properties and `Math.random`, and some ask the loader how far it has got.
@@ -24,11 +25,13 @@ variables, `if`, clip properties and `Math.random`, and some ask the loader how 
    and a literal translation can run and still be wrong: `_alpha` counts to 100 where `alpha`
    counts to 1, and names that needed no declaration would.
 3. **Whole or not at all**, as ADR 0013 says. A script that uses anything outside the subset doesn't
-   run, and says what and where.
+   run, and says what and where. The one exception is a call that only reaches outside the movie
+   (`getURL`, `fscommand`): it is ignored and noted, as ADR 0013 does, and the rest of the script
+   runs, because nothing in the movie depends on it.
 4. **Three stages, each useful alone.**
    * **Stage 1, timeline control:** `play`, `stop`, `gotoAndPlay`, `gotoAndStop`, `ifFrameLoaded` and
-     `stopAllSounds`, `on (…)` left out, `with` and
-     dotted paths (`_root`, `_parent`, `this`, a clip's name). `ifFrameLoaded` is always true: the
+     `stopAllSounds`, on any clip: `with` and dotted paths (`_root`, `_parent`, `this`, a clip's name)
+     are part of this stage. Scripts in `on (…)` are not; they wait for stage 3. `ifFrameLoaded` is always true: the
      whole movie is there. `stopAllSounds` needs a statement of its own in the IR.
    * **Stage 2, small logic:** variables that need no `var`, `if`/`else`, loops, functions, `trace`,
      the `Math` that ADR 0052 has, `<>` and the word operators (`and`, `or`, `not`, `eq`, `add`),
@@ -52,8 +55,8 @@ variables, `if`, clip properties and `Math.random`, and some ask the loader how 
 
 ## Not planned
 
-Classes, `prototype`, `eval` and computed names, `loadMovie`, `getURL` (ignored and noted, as
-ADR 0013 does), networking, and a bytecode machine. ADR 0013's tier 3 is unchanged.
+Classes, `prototype`, `eval` and computed names, `loadMovie`, opening web pages (`getURL` is ignored, see
+decision 3), networking, and a bytecode machine. ADR 0013's tier 3 is unchanged.
 
 ## Clean room
 
