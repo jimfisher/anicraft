@@ -249,4 +249,9 @@ fn a_tween_into_another_symbol_moves_the_first_one_all_the_way() {
     let e = at(&d, 5);
     assert_eq!(e.pivot(), Some(p));
     assert!(near(e.transform.apply(p), (a.apply(p) + b.apply(q)) * 0.5));
+    // Only the other symbol has a point: the first is placed by its registration point, and
+    // isn't given a point of its own.
+    let e = at(&arm_doc(inst(a, None), other(inst(b, Some(q)))), 5);
+    assert_eq!(e.pivot(), None);
+    assert!(near(e.transform.translation(), (a.translation() + b.apply(q)) * 0.5));
 }

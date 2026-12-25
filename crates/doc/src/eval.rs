@@ -808,7 +808,10 @@ fn interpolate(a: &Element, b: &Element, pr: Progress, morph: bool, hints: &[(an
         transform = follow(g, orient, &a.transform, &b.transform, pr.position, transform);
     }
     let mut el = Element { id: a.id, name: a.name.clone(), transform, color: a.color.lerp(&b.color, pr.color), kind };
-    if pivot.is_some() {
+    if swapped {
+        // The registration point only stood in: the drawn symbol keeps what it has, or none.
+        el.set_pivot(a.pivot());
+    } else if pivot.is_some() {
         el.set_pivot(pivot);
     }
     Some(el)
