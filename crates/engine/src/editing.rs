@@ -316,10 +316,13 @@ impl Session {
         if let Some(p) = self.paint_preview {
             p.hash_into(&mut h);
         }
+        // The hit area's colour is the run's (a theme may change it while playing); whether it
+        // shows depends on the frame.
+        self.hit_area.map(|(c, a)| [c.r, c.g, c.b, c.a, a].map(f32::to_bits)).hash(&mut h);
         // Apart from document states (counted up from 1), and the same for the same picture.
         let run = h.finish() | 1 << 63;
         let hit = self.hit_overlay_at(playhead);
-        (playhead, hit.map(|(c, a)| [c.r, c.g, c.b, c.a, a].map(f32::to_bits))).hash(&mut h);
+        (playhead, hit.is_some()).hash(&mut h);
         let state = h.finish() | 1 << 63;
         if let Some(pic) = self.picture_cache.borrow().iter().find(|pic| pic.state == state) {
             return pic.clone();

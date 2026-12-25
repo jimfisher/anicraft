@@ -1407,7 +1407,9 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
             if playing && editing {
                 // Each frame of an open symbol is a picture of its own.
                 let n = app.s.frame_count().max(1);
-                for d in 1..=LOOKAHEAD.min(n - 1) {
+                // Without a render thread (the browser) nothing would draw them.
+                let frames = if svc.has_thread() { LOOKAHEAD.min(n - 1) } else { 0 };
+                for d in 1..=frames {
                     let next = app.s.stage_picture_at((frame + d) % n);
                     let then = anicraft_engine::video::shown(&app.video, &next.doc, next.frame, false).frames;
                     ahead.extend(jobs.iter().map(|(t, _)| job_for(t, &next, then.clone())));
