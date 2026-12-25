@@ -301,7 +301,7 @@ impl Session {
             // A swatch under the pointer (#436): this picture alone, keyed apart from the
             // document's states (counted up from 1) and the same for the same preview.
             let mut doc = self.doc.clone();
-            self.apply_paint_preview(&mut doc, preview);
+            self.apply_paint_preview(&mut doc, preview, playhead);
             let mut h = std::collections::hash_map::DefaultHasher::new();
             self.state.hash(&mut h);
             preview.hash_into(&mut h);
@@ -331,7 +331,7 @@ impl Session {
         let base = match self.paint_preview {
             Some(p) => {
                 let mut d = self.doc.clone();
-                self.apply_paint_preview(&mut d, p);
+                self.apply_paint_preview(&mut d, p, playhead);
                 std::borrow::Cow::Owned(d)
             }
             None => std::borrow::Cow::Borrowed(&self.doc),
