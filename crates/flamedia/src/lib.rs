@@ -77,6 +77,9 @@ pub const FORMAT_ARGB32: u8 = 0x05;
 pub const FORMAT_INDEXED8: u8 = 0x03;
 /// Most colours a palette of 8-bit indices holds.
 const MAX_PALETTE: usize = 256;
+/// Most bytes a row may hold past its pixels. Rows seen so far are padded to a multiple of 4; the
+/// margin is for a wider alignment. Without a limit, a tiny image could inflate to megabytes.
+const MAX_ROW_PADDING: usize = 15;
 /// Bytes before a bitmap's first chunk (without a palette).
 pub const BITMAP_HEADER_LEN: usize = 26;
 
@@ -92,8 +95,9 @@ pub enum DatError {
     /// A variant that hasn't been observed, so isn't guessed at.
     #[error("{0}, which AniCraft doesn't read yet")]
     Unsupported(String),
-    /// A width or height of 0, or over [`MAX_EDGE`]; or rows narrower than their pixels.
-    #[error("the image is empty, larger than 8192 px a side, or its rows are too short")]
+    /// A width or height of 0, or over [`MAX_EDGE`]; or rows narrower than their pixels, or
+    /// far longer.
+    #[error("the image is empty, larger than 8192 px a side, or its rows don't fit its width")]
     BadSize,
     /// Over [`MAX_SOUND_SAMPLES`].
     #[error("longer than AniCraft plays")]
@@ -233,7 +237,7 @@ pub fn decode_bitmap(data: &[u8]) -> Result<DatBitmap, DatError> {
     let (width, height) = (u32::from(h.width), u32::from(h.height));
     let row = usize::from(h.row_bytes);
     let pixels_row = usize::from(h.width) * if h.format == FORMAT_INDEXED8 { 1 } else { 4 };
-    if width == 0 || height == 0 || width > MAX_EDGE || height > MAX_EDGE || row < pixels_row {
+    if width == 0 || height == 0 || width > MAX_EDGE || height > MAX_EDGE || row < pixels_row || row - pixels_row > MAX_ROW_PADDING {
         return Err(DatError::BadSize);
     }
     let expected = row.checked_mul(usize::from(h.height)).filter(|n| *n <= MAX_PIXEL_BYTES).ok_or(DatError::BadSize)?;

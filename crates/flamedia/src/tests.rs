@@ -153,6 +153,17 @@ fn oversized_and_empty_images_are_refused_before_inflating() {
         let data = payload(w, h, w.saturating_mul(4), true, &ARGB, 2048);
         assert_eq!(decode_bitmap(&data), Err(DatError::BadSize), "{w} × {h}");
     }
+    // Rows far longer than their pixels would inflate to much more than the image holds.
+    for (format, pixel) in [(FORMAT_ARGB32, 4), (FORMAT_INDEXED8, 1)] {
+        for (row, refused) in [(pixel + 15, false), (pixel + 16, true), (u16::MAX, true)] {
+            let mut data = payload(1, 1024, row, true, &[], 2048);
+            data[1] = format;
+            if format == FORMAT_INDEXED8 {
+                data.splice(25..25, [0, 0]); // an empty palette
+            }
+            assert_eq!(decode_bitmap(&data) == Err(DatError::BadSize), refused, "format {format}, {row} bytes a row");
+        }
+    }
     // The largest size is accepted by the header; its tiny data then falls short, cheaply.
     let data = payload(8192, 8192, 0, true, &ARGB, 2048);
     assert_eq!(decode_bitmap(&data), Err(DatError::BadSize), "row bytes 0 is narrower than the pixels");
