@@ -26,13 +26,18 @@ variables, `if`, clip properties and `Math.random`, and some ask the loader how 
    counts to 1, and names that needed no declaration would.
 3. **Whole or not at all**, as ADR 0013 says. A script that uses anything outside the subset doesn't
    run, and says what and where. The one exception is a call that only reaches outside the movie
-   (`getURL`, `fscommand`): it is ignored and noted, as ADR 0013 does, and the rest of the script
-   runs, because nothing in the movie depends on it.
+   (`getURL`, `fscommand`) and whose arguments are plain values: it is ignored and noted, and the
+   rest of the script runs. An argument that calls a function or changes a variable does something
+   the movie may depend on, so a script with one is refused, and says why.
 4. **Three stages, each useful alone.**
    * **Stage 1, timeline control:** `play`, `stop`, `gotoAndPlay`, `gotoAndStop`, `ifFrameLoaded` and
      `stopAllSounds`, on any clip: `with` and dotted paths (`_root`, `_parent`, `this`, a clip's name)
-     are part of this stage. Scripts in `on (…)` are not; they wait for stage 3. `ifFrameLoaded` is always true: the
-     whole movie is there. `stopAllSounds` needs a statement of its own in the IR.
+     are part of this stage. Scripts in `on (…)` are not; they wait for stage 3.
+     `ifFrameLoaded` runs its block when the script's own timeline or the main one has the frame or
+     label it names, as the whole movie is there from the start (a preloader is often a clip that
+     waits for the main timeline). A frame past the end, a label that isn't there, and a frame the
+     script works out are refused with the reason: the reference doesn't say what they give.
+     `stopAllSounds` needs a statement of its own in the IR.
    * **Stage 2, small logic:** variables that need no `var`, `if`/`else`, loops, functions, `trace`,
      the `Math` that ADR 0052 has, `<>` and the word operators (`and`, `or`, `not`, `eq`, `add`),
      and `_x`, `_y`, `_xscale`, `_yscale`, `_alpha`, `_rotation`, `_visible`, `_name`, `_xmouse`,
