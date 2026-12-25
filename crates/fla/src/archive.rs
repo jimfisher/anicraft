@@ -643,7 +643,8 @@ impl<'a> Parser<'a> {
 
     /// Whether the parent's children end at `i`: `00 00`, then a base with no point and the
     /// parent's kind, then the start of what that kind holds next. A group's point may have been
-    /// moved: its own artwork must then decode (and is charged for it).
+    /// moved: its own artwork must then decode. That is charged for, and when it costs more than is left
+    /// the budget is spent, so the scan this is asked from stops.
     fn parent_end_at(&mut self, i: usize, kind: u8) -> bool {
         let d = self.d;
         let at = |o: usize| i.checked_add(o).and_then(|j| d.get(j)).copied();
@@ -665,7 +666,11 @@ impl<'a> Parser<'a> {
         }
         let Some(body) = i.checked_add(13 + 24) else { return false };
         let (decoded, read) = shape::decode_counted(d, body);
-        self.charge(read).is_ok() && decoded.is_ok()
+        if self.charge(read).is_err() {
+            self.budget = 0;
+            return false;
+        }
+        decoded.is_ok()
     }
 
     /// Whether an object of a known class (or a new class's declaration) starts at `i`.
@@ -1095,5 +1100,21 @@ impl<'a> Parser<'a> {
         let strokes = self.u16()? as usize;
         self.skip(strokes * 10)?;
         Ok(Node::Morph)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_group_end_that_costs_more_than_the_budget_spends_it() {
+        // `00 00`, a point the artist moved, the group's kind, its matrix, then artwork cut short.
+        let mut d = vec![0, 0, 100, 0, 0, 0, 100, 0, 0, 0, 0, 0, KIND_SHAPE];
+        d.extend([0; 24]);
+        d.push(0x05);
+        let mut p = Parser { d: &d, at: 0, map: Vec::new(), classes: Vec::new(), nodes: Vec::new(), depth: 0, budget: 3, trials: 0, resyncs: 0 };
+        assert!(!p.parent_end_at(0, KIND_SHAPE));
+        assert_eq!(p.budget, 0, "left as it was, a scan could try the next place unpaid, and the next");
     }
 }
