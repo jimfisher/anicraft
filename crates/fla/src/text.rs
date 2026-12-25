@@ -541,6 +541,9 @@ impl TextRecord {
             if url.is_empty() && !s.url.trim().is_empty() {
                 report.skip("links with an address AniCraft can't use (their text is kept)");
             }
+            if !url.is_empty() && !s.target.trim().is_empty() {
+                report.skip("the window a link opens in (the link itself is kept)");
+            }
             let c = CharStyle {
                 font: face.family.clone().unwrap_or_default(),
                 size: s.size.clamp(1.0, 2000.0),
