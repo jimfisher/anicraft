@@ -435,7 +435,12 @@ fn push(path: &mut Path, s: &Seg) {
 ///
 /// Where an outline has a gap, more segments leave the vertex after it than arrive there. Those
 /// start first, so a run goes from one side of the gap to the other and closing it bridges only
-/// the gap; begun anywhere else, it would close straight across the shape.
+/// the gap; begun anywhere else, it would close straight across the shape. A gap-first run also
+/// stops at any vertex more segments arrive at than leave, so it cannot absorb a closed loop
+/// that shares that vertex. A run that stays open uses up one departure at its start vertex and
+/// one arrival at its end vertex, so both counts move toward zero by one; a second open run
+/// ending at the same vertex is then not counted as a new gap. An outline with more than one
+/// gap is still chained piece by piece.
 fn fill_loops(segs: &[Seg]) -> Path {
     let mut by_start: HashMap<(i64, i64), (usize, Vec<usize>)> = HashMap::new();
     let mut unmatched: HashMap<(i64, i64), i64> = HashMap::new(); // segments leaving less arriving
@@ -457,9 +462,16 @@ fn fill_loops(segs: &[Seg]) -> Path {
             if gaps_first && unmatched.get(&key(start.from)).is_none_or(|&n| n <= 0) {
                 continue;
             }
-            let closed = fill_loop(segs, first, &mut by_start, &mut used, &mut path);
-            if !closed && let Some(n) = unmatched.get_mut(&key(start.from)) {
-                *n -= 1;
+            let (closed, end) = fill_loop(segs, first, gaps_first, &unmatched, &mut by_start, &mut used, &mut path);
+            if !closed {
+                if let Some(n) = unmatched.get_mut(&key(start.from)) {
+                    *n -= 1;
+                }
+                // The run's last arrival is used up here too, so the vertex it ends at is no
+                // longer short of it.
+                if let Some(n) = end.and_then(|end| unmatched.get_mut(&end)) {
+                    *n += 1;
+                }
             }
         }
     }
@@ -467,19 +479,26 @@ fn fill_loops(segs: &[Seg]) -> Path {
 }
 
 /// One run of [`fill_loops`] from segment `first`, added to `path` and closed: whether it came
-/// back to its start by itself.
-fn fill_loop(segs: &[Seg], first: usize, by_start: &mut HashMap<(i64, i64), (usize, Vec<usize>)>, used: &mut [bool], path: &mut Path) -> bool {
-    let Some(start) = segs.get(first) else { return true };
+/// back to its start by itself, and the vertex it ended at.
+fn fill_loop(segs: &[Seg], first: usize, gaps_first: bool, unmatched: &HashMap<(i64, i64), i64>, by_start: &mut HashMap<(i64, i64), (usize, Vec<usize>)>, used: &mut [bool], path: &mut Path) -> (bool, Option<(i64, i64)>) {
+    let Some(start) = segs.get(first) else { return (true, None) };
     path.move_to(start.from);
     let mut at = first;
     let mut closed = false;
+    let mut end = None;
     while let Some(s) = segs.get(at) {
         if let Some(u) = used.get_mut(at) {
             *u = true;
         }
         push(path, s);
+        end = Some(key(s.to));
         if key(s.to) == key(start.from) {
             closed = true;
+            break;
+        }
+        // A vertex more segments arrive at than leave is where an open outline ends. A gap-first
+        // run stops there, so closed loops that share the vertex are left for the second pass.
+        if gaps_first && unmatched.get(&key(s.to)).is_some_and(|&n| n < 0) {
             break;
         }
         let next = by_start.get_mut(&key(s.to)).and_then(|(cursor, list)| {
@@ -494,7 +513,7 @@ fn fill_loop(segs: &[Seg], first: usize, by_start: &mut HashMap<(i64, i64), (usi
         }
     }
     path.close();
-    closed
+    (closed, end)
 }
 
 /// Stroke segments in drawing order, a new subpath wherever one doesn't start at the last's end.
