@@ -220,6 +220,31 @@ fn playback_finishes_one_worker_pass_even_after_the_playhead_advances() {
 }
 
 #[test]
+fn playback_keeps_the_picture_on_screen_when_tile_textures_run_out() {
+    let (ctx, mut app, images) = fixture(false, false);
+    app.s.set_frame(1);
+    let jobs = jobs_at(&app, 1);
+    let service = RenderService::new(CACHE_BYTES, None);
+    let first = seam_tile(&jobs, 0);
+    service.prefetch(vec![first.clone()]);
+    service.wait_for(first.key, 5_000).unwrap();
+    app.stage_cache.service = Some(service);
+    // As on a very large screen: every other texture is newer than the picture on screen, so
+    // that picture is the first to go when the next tile needs room.
+    let cache = &mut app.stage_cache;
+    let (set, rect) = (cache.tiles[0].set, [-9.0, -9.0, -8.0, -8.0]);
+    for key in 0..(MAX_TILE_TEXTURES - cache.tiles.len()) as u64 {
+        cache.tick += 1;
+        let tex = TileImage::Uploaded(ctx.load_texture(format!("other-{key}"), egui::ColorImage::filled([1, 1], Color32::BLACK), egui::TextureOptions::LINEAR));
+        cache.tiles.push(TileTex { key, frame: 9, set, rect, scale: 1.0, tex, used: cache.tick, opaque: true, array: false });
+    }
+    let partial = paint_stage(&ctx, &mut app);
+    assert_eq!(app.stage_cache.ready.0, 1, "one tile of the next picture has arrived");
+    assert_eq!(painted_frames(&app, &partial, &images), [Some(0), Some(0)]);
+    assert!(app.stage_cache.tiles.len() <= MAX_TILE_TEXTURES);
+}
+
+#[test]
 fn playback_uses_the_backdrop_when_the_previous_view_is_unavailable() {
     for change in ["cold start", "pan", "zoom", "document edit", "eviction"] {
         let (ctx, mut app, _images) = fixture(false, false);

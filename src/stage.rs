@@ -236,7 +236,7 @@ impl Cache {
         };
         self.tick += 1;
         self.tiles.push(TileTex { key: img.key, frame: img.frame, set: img.set, rect: spec.rect, scale: spec.view.transform.m[0], tex, used: self.tick, opaque: spec.opaque(), array });
-        // Evict least recently used tiles that are not on screen.
+        // Evict least recently used tiles that are not to be kept.
         while self.tiles.len() > MAX_TILE_TEXTURES {
             let victim = self.tiles.iter().enumerate().filter(|(_, t)| !keep.contains(&t.key)).min_by_key(|(_, t)| t.used).map(|(i, _)| i);
             match victim {
@@ -1413,13 +1413,16 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
             let wall = started.elapsed().as_secs_f32() * 1000.0;
             let mut ms = 0.0f32;
             let mut error = None;
+            // While playing, the last whole picture stays on screen until this one is whole too.
+            let held = playback.as_ref().filter(|_| playing).and_then(|p| p.presented.as_ref()).map_or(&[][..], |p| &p.keys);
+            let keep = [&keys[..], held].concat();
             for (&i, img) in missing.iter().zip(results) {
                 if let Some(img) = img {
                     ms += img.ms;
                     if img.error.is_none() {
                         app.stage_cache.drawn_by = Some((img.gpu, img.fallback.clone()));
                     }
-                    if let Some(e) = app.stage_cache.upload(ui.ctx(), &img, &jobs[i].0, &keys, array_active) {
+                    if let Some(e) = app.stage_cache.upload(ui.ctx(), &img, &jobs[i].0, &keep, array_active) {
                         error = Some(e);
                     }
                 }
