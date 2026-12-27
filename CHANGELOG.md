@@ -7,6 +7,11 @@
   and white artwork in a light one. **Background** in the panel also offers Light, Dark and
   Checkerboard; the choice is kept from session to session and changes neither the artwork nor
   exports.
+* **Ink Bottle on a raw fill restyles its outline instead of adding one behind it** (#1041, reported by aaronzuefeldt).
+  Clicking inside a merge-drawing fill with the **Ink Bottle** (**S**) now updates the lines
+  running along its outer outline and holes in place (and adds raw line work for any missing
+  part of the outline) instead of stroking the fill element underneath the existing lines.
+  A line that continues past the outline is restyled as a whole, tail included.
 * **Document Settings from the stage menu** (#1023, reported by viktorbob). Right-click an empty
   spot of the stage and choose **Document Settings** (also Modify › Document Settings, Ctrl+J).
 * **Create Classic Tween, Create Shape Tween and Remove Tween act on every selected layer** (#985).
@@ -161,6 +166,11 @@
   live artwork until you let go. The Selection tool also hides the selection box and raw
   selection stipple while the button is held (symbol instances and groups show a small unfilled
   circle at their transformation point instead); Free Transform keeps its box and handles.
+* **Guide layers inside a symbol stay inside the symbol** (#761, reported by T3rragon): plain
+  and motion-guide layers on a symbol's timeline no longer show or answer clicks on a parent
+  timeline's stage; they appear only while editing that symbol (including edit-in-place, on the
+  edited instance alone) and still steer guided tweens inside it.
+
 * **Third issue batch** (M8, ADR 0136; backlog P-012, P-018, P-020, P-021). Fifteen pull
   requests from outside, merged with their commits and listed below, by Yusuf Mantam (YusufMntm),
   Ap3pp3rs94 and Will Makes (WillMakes), with these fixes on top:
