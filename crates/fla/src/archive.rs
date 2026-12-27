@@ -643,8 +643,9 @@ impl<'a> Parser<'a> {
 
     /// Whether the parent's children end at `i`: `00 00`, then a base with no point and the
     /// parent's kind, then the start of what that kind holds next. A group's point may have been
-    /// moved: its own artwork must then decode. That is charged for, and when it costs more than is left
-    /// the budget is spent, so the scan this is asked from stops.
+    /// moved: its own artwork must then decode, and the list of cubic hints after it must fit. That is
+    /// charged for, and when it costs more than is left the budget is spent, so the scan this is
+    /// asked from stops.
     fn parent_end_at(&mut self, i: usize, kind: u8) -> bool {
         let d = self.d;
         let at = |o: usize| i.checked_add(o).and_then(|j| d.get(j)).copied();
@@ -670,7 +671,9 @@ impl<'a> Parser<'a> {
             self.budget = 0;
             return false;
         }
-        decoded.is_ok()
+        let Ok(record) = decoded else { return false };
+        let hints = record.end.checked_add(4).and_then(|to| d.get(record.end..to)?.first_chunk().map(|n| (to, u32::from_le_bytes(*n) as usize)));
+        hints.is_some_and(|(from, n)| n <= shape::MAX_EDGES && n.saturating_mul(32) <= d.len() - from)
     }
 
     /// Whether an object of a known class (or a new class's declaration) starts at `i`.

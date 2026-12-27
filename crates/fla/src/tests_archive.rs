@@ -182,6 +182,31 @@ fn a_group_with_a_moved_point_may_end_in_a_text() {
 }
 
 #[test]
+fn bytes_like_a_moved_group_end_in_an_unread_child_do_not_end_the_group() {
+    // A kind of object not read yet, holding what could pass for the end of a group whose point
+    // was moved, artwork included, but for a list of cubic hints longer than the file.
+    let page = page_with(|w| {
+        w.object("CPicShape", 0, None, 0, 0x03, |w| {
+            w.tag("CPicNewer");
+            w.out.extend([0x04, 0, 0, 0]);
+            w.i32(300);
+            w.i32(400);
+            w.u16(0);
+            w.out.push(0x03);
+            w.empty_shape();
+            w.i32(-1);
+        });
+        w.empty_shape();
+        w.i32(0); // no cubic hints
+        w.instance(&InstSpec::default());
+    });
+    let (doc, report) = open(page);
+    let elements: Vec<_> = scene(&doc).layers.iter().flat_map(|l| &l.keyframes).flat_map(|k| kinds(&k.elements)).collect();
+    assert_eq!(elements.last(), Some(&"symbol"), "what follows the group is read: {:?}", report.skipped);
+    assert!(!report.skipped.keys().any(|k| k.contains("CPicShape") || k.contains("group")), "{:?}", report.skipped);
+}
+
+#[test]
 fn a_recovered_keyframe_followed_by_a_reference_keeps_its_fields() {
     // The second keyframe's artwork uses a fill kind not decoded (its fields are found by trial
     // parse), and the layer then lists the first keyframe again by reference.
