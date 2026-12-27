@@ -323,6 +323,11 @@ impl Session {
         let run = h.finish() | 1 << 63;
         let hit = self.hit_overlay_at(playhead);
         (playhead, hit.is_some()).hash(&mut h);
+        // What a swatch colours is the picture's, not the run's: playback drops a shape from the
+        // selection on a frame without it, and a picture drawn ahead would still show it coloured.
+        if self.paint_preview.is_some() {
+            self.selection.iter().for_each(|on| on.hash(&mut h));
+        }
         let state = h.finish() | 1 << 63;
         if let Some(pic) = self.picture_cache.borrow().iter().find(|pic| pic.state == state) {
             return pic.clone();

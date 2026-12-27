@@ -141,4 +141,24 @@ mod tests {
         let fills: Vec<_> = anicraft_doc::evaluate(&ahead.doc, ahead.frame).items.iter().map(|i| i.fill.clone()).collect();
         assert!(fills.contains(&Some(Paint::Solid(blue))), "the second keyframe shows the swatch: {fills:?}");
     }
+
+    #[test]
+    fn a_picture_drawn_ahead_is_not_used_for_another_selection() {
+        let mut s = session();
+        s.execute("modify.convert_to_symbol", &json!({"name": "Box"})).expect("converted");
+        s.execute("symbol.edit", &json!({})).expect("opened");
+        s.set_frame(1);
+        s.execute("timeline.insert_keyframe", &json!({})).expect("a second keyframe");
+        s.set_frame(0);
+        s.execute("edit.select_all", &json!({})).expect("selected");
+        let blue = Rgba::new(0.0, 0.0, 1.0, 1.0);
+        s.paint_preview = Some(PaintPreview::Fill(blue));
+        let ahead = s.stage_picture_at(1);
+        // Playback drops a shape from the selection on a frame that doesn't have it.
+        s.selection = crate::Selection::default();
+        let shown = s.stage_picture_at(1);
+        let fills: Vec<_> = anicraft_doc::evaluate(&shown.doc, shown.frame).items.iter().map(|i| i.fill.clone()).collect();
+        assert!(!fills.contains(&Some(Paint::Solid(blue))), "nothing is selected, so nothing shows the swatch: {fills:?}");
+        assert_eq!(shown.run, ahead.run, "still the same playback, so the picture on screen is held");
+    }
 }
