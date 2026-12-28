@@ -1,3 +1,25 @@
+> [!NOTE]
+> **This is my personal version of AniCraft, not an official release.** It's a recent copy of
+> [storytold/anicraft](https://github.com/storytold/anicraft) plus my changes for older Flash files:
+>
+> - opens `.fla` files from Flash 4, Flash 5, Flash MX, Flash MX 2004 and Flash CS3
+> - runs ActionScript 1.0 and 2.0 on frames and buttons
+> - reads 256-color bitmaps, repeating bitmap fills, moved groups and text with web links
+> - fixes classic tweens between two different symbols, and the flashing when you play inside a symbol
+> - reads 8-bit sounds, which is [Rob Coenen's work](https://github.com/storytold/anicraft/pull/701)
+>
+> I'm sending my changes to the official project as separate pull requests. Until they're merged, you can build this
+> version yourself. You need [Git](https://git-scm.com/downloads) and [Rust](https://rustup.rs) 1.95 or newer:
+>
+> ```sh
+> git clone --depth 1 --branch my-anicraft https://github.com/jimfisher/anicraft.git
+> cd anicraft
+> cargo run --release
+> ```
+>
+> The first build takes a while. [`docs/development.md`](docs/development.md) has the setup for each system.
+> Keep a copy of your original `.fla` files. The download links further down are for the official version.
+
 <p align="center">
   <a href="https://getartcraft.com/">
     <picture>
