@@ -8,8 +8,8 @@
 > - fixes classic tweens between two different symbols, and the flashing when you play inside a symbol
 > - reads 8-bit sounds, which is [Rob Coenen's work](https://github.com/storytold/anicraft/pull/701)
 >
-> I'm sending my changes to the official project as separate pull requests. Until they're merged, you can build this
-> version yourself. You need [Git](https://git-scm.com/downloads) and [Rust](https://rustup.rs) 1.95 or newer:
+> Some of these changes don't have pull requests yet. I plan to send those a little at a time, so I don't flood the
+> developers. Until everything is merged, you can build this version yourself. You need [Git](https://git-scm.com/downloads) and [Rust](https://rustup.rs) 1.95 or newer:
 >
 > ```sh
 > git clone --depth 1 --branch my-anicraft https://github.com/jimfisher/anicraft.git
